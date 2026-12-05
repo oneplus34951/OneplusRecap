@@ -4,7 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.provider.OpenableColumns
-import android.speech.tts.TextToSpeech
+import android.media.MediaPlayer
 import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
@@ -12,16 +12,21 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
-import java.util.Locale
+import java.io.File
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
 
     private lateinit var videoInfo: TextView
     private lateinit var status: TextView
     private lateinit var input: EditText
-    private var tts: TextToSpeech? = null
-    private var firstText = ""
+    private var engine: TtsEngine? = null
+    private var player: MediaPlayer? = null
+    private val worker = Executors.newSingleThreadExecutor()
+    private var busy = false
     private val pickCode = 1001
+    private val modelCode = 1002
+    private val saveCode = 1003
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,12 +53,20 @@ class MainActivity : Activity() {
             text = "JSON စစ်မယ်"
             setOnClickListener { parseJson() }
         }
+        val modelBtn = Button(this).apply {
+            text = "Model zip ရွေးမယ်"
+            setOnClickListener { pickModel() }
+        }
         val speakBtn = Button(this).apply {
-            text = "မြန်မာအသံ စမ်းမယ်"
+            text = "ကိုယ့်အသံနဲ့ ဖတ်မယ်"
             setOnClickListener { speak() }
         }
+        val saveBtn = Button(this).apply {
+            text = "အသံဖိုင် သိမ်းမယ်"
+            setOnClickListener { saveAudio() }
+        }
         status = TextView(this).apply {
-            text = "TTS စစ်နေသည်..."
+            text = "Model စစ်နေသည်..."
             textSize = 15f
         }
 
@@ -61,35 +74,106 @@ class MainActivity : Activity() {
         layout.addView(pickBtn)
         layout.addView(input)
         layout.addView(parseBtn)
+        layout.addView(modelBtn)
         layout.addView(speakBtn)
+        layout.addView(saveBtn)
         layout.addView(status)
 
         val scroll = ScrollView(this)
         scroll.addView(layout)
         setContentView(scroll)
 
-        tts = TextToSpeech(this) { code ->
-            if (code == TextToSpeech.SUCCESS) {
-                val r = tts?.setLanguage(Locale("my", "MM")) ?: -2
-                status.text = if (r >= 0) {
-                    "မြန်မာ TTS ရပါတယ် ✅"
-                } else {
-                    "မြန်မာ TTS voice မရှိသေးပါ ❌\nSettings > Text-to-speech > Google TTS > Install voice data"
-                }
-            } else {
-                status.text = "TTS စတင်၍မရပါ ❌"
+        if (TtsEngine.isInstalled(modelDir())) {
+            status.text = "Model ရှိပြီးသားပါ ✅"
+        } else {
+            status.text = "tts_onnx.zip ကို အရင်ရွေးပါ"
+        }
+    }
+
+    private fun modelDir() = File(filesDir, "model")
+
+    private fun audioFile() = File(filesDir, "voice.wav")
+
+    private fun runJob(startText: String, job: () -> String) {
+        if (busy) return
+        busy = true
+        status.text = startText
+        worker.execute {
+            val result = try {
+                job()
+            } catch (e: Throwable) {
+                "မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}"
+            }
+            runOnUiThread {
+                busy = false
+                status.text = result
             }
         }
     }
 
+    private fun pickModel() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(intent, modelCode)
+    }
+
     private fun speak() {
-        val text = if (firstText.isNotEmpty()) firstText else "မင်္ဂလာပါ၊ ဒါက စမ်းသပ်ချက်ပါ"
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "test")
+        if (!TtsEngine.isInstalled(modelDir())) {
+            status.text = "tts_onnx.zip ကို အရင်ရွေးပါ"
+            return
+        }
+        val text = textToRead()
+        runJob("အသံထုတ်နေသည်...") {
+            val e = engine ?: TtsEngine(modelDir()).also { engine = it }
+            val began = System.currentTimeMillis()
+            e.synthesize(text, audioFile()) { i, n ->
+                runOnUiThread { status.text = "အသံထုတ်နေသည်... $i/$n" }
+            }
+            runOnUiThread { play() }
+            "ပြီးပါပြီ ✅ (${(System.currentTimeMillis() - began) / 1000} စက္ကန့်)"
+        }
+    }
+
+    private fun textToRead(): String {
+        val raw = cleanInput()
+        if (raw.isEmpty()) return "မင်္ဂလာပါ။ ဒါက စမ်းသပ်ချက်ပါ။"
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).joinToString("\n") { arr.getJSONObject(it).getString("text") }
+        } catch (e: Exception) {
+            raw
+        }
+    }
+
+    private fun cleanInput() = input.text.toString().trim()
+        .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+
+    private fun play() {
+        player?.release()
+        player = MediaPlayer().apply {
+            setDataSource(audioFile().absolutePath)
+            prepare()
+            start()
+        }
+    }
+
+    private fun saveAudio() {
+        if (busy || !audioFile().exists()) {
+            status.text = "အသံ အရင်ထုတ်ပါ"
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/wav"
+            putExtra(Intent.EXTRA_TITLE, "recap_voice.wav")
+        }
+        startActivityForResult(intent, saveCode)
     }
 
     private fun parseJson() {
-        val raw = input.text.toString().trim()
-            .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val raw = cleanInput()
         try {
             val arr = JSONArray(raw)
             val sb = StringBuilder("အပိုင်း ${arr.length()} ခု\n")
@@ -97,7 +181,6 @@ class MainActivity : Activity() {
                 val o = arr.getJSONObject(i)
                 sb.append("${o.getDouble("start")}-${o.getDouble("end")}: ${o.getString("text")}\n")
             }
-            if (arr.length() > 0) firstText = arr.getJSONObject(0).getString("text")
             status.text = sb.toString()
         } catch (e: Exception) {
             status.text = "JSON မမှန်ပါ: ${e.message}"
@@ -115,6 +198,24 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == modelCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            runJob("Model ထည့်နေသည်...") {
+                engine?.close()
+                engine = null
+                contentResolver.openInputStream(uri)!!.use { TtsEngine.install(it, modelDir()) }
+                "Model ထည့်ပြီးပါပြီ ✅"
+            }
+        }
+        if (requestCode == saveCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            runJob("သိမ်းနေသည်...") {
+                contentResolver.openOutputStream(uri)!!.use { out ->
+                    audioFile().inputStream().use { it.copyTo(out) }
+                }
+                "သိမ်းပြီးပါပြီ ✅"
+            }
+        }
         if (requestCode == pickCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             var name = "unknown"
@@ -132,7 +233,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        tts?.shutdown()
+        player?.release()
+        worker.execute { engine?.close() }
+        worker.shutdown()
         super.onDestroy()
     }
 }
