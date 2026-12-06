@@ -21,7 +21,7 @@ class TtsEngine(dir: File) {
             "text_part.onnx", "decoder_step.onnx", "vocoder.onnx", "ref_c.bin", "symbols.txt"
         )
         private const val MELS = 128
-        private const val STEPS = 12
+        private const val STEPS = 24
         private const val RATE = 44100
         private const val MAX_CHARS = 120
 
