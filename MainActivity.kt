@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private val saveVideoCode = 1004
     private var videoUri: Uri? = null
     private var speed = 1.0
+    private var voiceSpeed = 1.0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,12 +68,30 @@ class MainActivity : Activity() {
             textSize = 16f
         }
         val speedBar = SeekBar(this).apply {
-            max = 6
+            max = 20
             progress = 0
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
                     speed = 1.0 + p * 0.1
                     speedLabel.text = "မြန်နှုန်း ${Math.round(speed * 10) / 10.0}x"
+                }
+
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }
+        val voiceLabel = TextView(this).apply {
+            text = "အသံမြန်နှုန်း 1.0x"
+            textSize = 16f
+        }
+        val voiceBar = SeekBar(this).apply {
+            max = 10
+            progress = 0
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
+                    voiceSpeed = 1.0 + p * 0.1
+                    voiceLabel.text = "အသံမြန်နှုန်း ${Math.round(voiceSpeed * 10) / 10.0}x"
                 }
 
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
@@ -104,6 +123,8 @@ class MainActivity : Activity() {
         layout.addView(modelBtn)
         layout.addView(speedLabel)
         layout.addView(speedBar)
+        layout.addView(voiceLabel)
+        layout.addView(voiceBar)
         layout.addView(speakBtn)
         layout.addView(saveBtn)
         layout.addView(mergeBtn)
@@ -156,6 +177,7 @@ class MainActivity : Activity() {
         }
         val text = textToRead()
         val now = speed
+        val voice = voiceSpeed
         val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
         runJob("အသံထုတ်နေသည်...") {
             val e = engine ?: TtsEngine(modelDir()).also { engine = it }
@@ -164,10 +186,10 @@ class MainActivity : Activity() {
                 runOnUiThread { status.text = "အသံထုတ်နေသည်... $i/$n" }
             }
             if (segs != null) {
-                e.synthesizeTimeline(segs, audioFile(), progress)
+                e.synthesizeTimeline(segs, audioFile(), voice, progress)
                 getSharedPreferences("recap", 0).edit().putFloat("speed", now.toFloat()).apply()
             } else {
-                e.synthesize(text, audioFile(), progress)
+                e.synthesize(text, audioFile(), voice, progress)
                 getSharedPreferences("recap", 0).edit().putFloat("speed", 1f).apply()
             }
             runOnUiThread { play() }

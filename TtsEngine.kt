@@ -161,18 +161,18 @@ class TtsEngine(dir: File) {
         return run(vocoder, mapOf("mel" to tensor(z, 1, MELS.toLong(), len)))[0]
     }
 
-    fun synthesize(text: String, out: File, progress: (Int, Int) -> Unit) {
+    fun synthesize(text: String, out: File, voice: Double, progress: (Int, Int) -> Unit) {
         val parts = split(text).map { tokens(it) }.filter { it.isNotEmpty() }
         require(parts.isNotEmpty()) { "ဖတ်စရာ မြန်မာစာ မရှိပါ" }
         val audio = parts.mapIndexed { i, x ->
             progress(i + 1, parts.size)
-            render(plan(x), 1.0)
+            render(plan(x), (1.0 / voice).coerceIn(0.4, 1.0))
         }
         writeWav(out, audio)
     }
 
     // JSON ရဲ့ start/end အချိန်အတိုင်း အသံကို နေရာချထုတ်ခြင်း
-    fun synthesizeTimeline(segs: List<Seg>, out: File, progress: (Int, Int) -> Unit) {
+    fun synthesizeTimeline(segs: List<Seg>, out: File, voice: Double, progress: (Int, Int) -> Unit) {
         require(segs.isNotEmpty()) { "အပိုင်း မရှိပါ" }
         java.io.RandomAccessFile(out, "rw").use { f ->
             f.setLength(0)
@@ -204,7 +204,7 @@ class TtsEngine(dir: File) {
                 val slot = ((s.end - s.start) * RATE / HOP).toInt()
                 val natural = plans.sumOf { frames(it, 1.0) }
                 // အချိန်ကွက်ထက် ရှည်ရင် အများဆုံး ၂ ဆ မြန်အောင်၊ တိုရင် မူလအတိုင်း
-                val scale = (slot.toDouble() / natural).coerceIn(0.5, 1.0)
+                val scale = minOf(1.0 / voice, slot.toDouble() / natural).coerceIn(0.4, 1.0)
                 val audio = plans.map { render(it, scale) }
                 val begin = maxOf((s.start * RATE).toLong(), written)
                 silence(begin - written)
