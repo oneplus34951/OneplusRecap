@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.media.MediaPlayer
+import android.net.Uri
 import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
@@ -27,6 +28,8 @@ class MainActivity : Activity() {
     private val pickCode = 1001
     private val modelCode = 1002
     private val saveCode = 1003
+    private val saveVideoCode = 1004
+    private var videoUri: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,6 +68,10 @@ class MainActivity : Activity() {
             text = "အသံဖိုင် သိမ်းမယ်"
             setOnClickListener { saveAudio() }
         }
+        val mergeBtn = Button(this).apply {
+            text = "ဗီဒီယိုနဲ့ ပေါင်းမယ်"
+            setOnClickListener { mergeVideo() }
+        }
         status = TextView(this).apply {
             text = "Model စစ်နေသည်..."
             textSize = 15f
@@ -77,6 +84,7 @@ class MainActivity : Activity() {
         layout.addView(modelBtn)
         layout.addView(speakBtn)
         layout.addView(saveBtn)
+        layout.addView(mergeBtn)
         layout.addView(status)
 
         val scroll = ScrollView(this)
@@ -188,6 +196,34 @@ class MainActivity : Activity() {
         startActivityForResult(intent, saveCode)
     }
 
+    private fun mergeVideo() {
+        val uri = videoUri
+        if (uri == null) {
+            status.text = "ဗီဒီယို အရင်ရွေးပါ"
+            return
+        }
+        if (busy || !audioFile().exists()) {
+            status.text = "အသံ အရင်ထုတ်ပါ"
+            return
+        }
+        runJob("ဗီဒီယိုနဲ့ ပေါင်းနေသည်...") {
+            val out = File(filesDir, "recap.mp4")
+            out.delete()
+            VideoMerger.merge(this, uri, audioFile(), out)
+            runOnUiThread { askSaveVideo() }
+            "ပေါင်းပြီးပါပြီ ✅ ${out.length() / 1024 / 1024} MB\nသိမ်းမယ့်နေရာ ရွေးပါ"
+        }
+    }
+
+    private fun askSaveVideo() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/mp4"
+            putExtra(Intent.EXTRA_TITLE, "recap.mp4")
+        }
+        startActivityForResult(intent, saveVideoCode)
+    }
+
     private fun parseJson() {
         val raw = cleanInput()
         try {
@@ -223,6 +259,15 @@ class MainActivity : Activity() {
                 "Model ထည့်ပြီးပါပြီ ✅"
             }
         }
+        if (requestCode == saveVideoCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            runJob("ဗီဒီယို သိမ်းနေသည်...") {
+                contentResolver.openOutputStream(uri)!!.use { out ->
+                    File(filesDir, "recap.mp4").inputStream().use { it.copyTo(out) }
+                }
+                "ဗီဒီယို သိမ်းပြီးပါပြီ ✅"
+            }
+        }
         if (requestCode == saveCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             runJob("သိမ်းနေသည်...") {
@@ -234,6 +279,7 @@ class MainActivity : Activity() {
         }
         if (requestCode == pickCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
+            videoUri = uri
             var name = "unknown"
             var size = 0L
             contentResolver.query(uri, null, null, null, null)?.use { c ->
