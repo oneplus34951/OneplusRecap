@@ -103,6 +103,10 @@ class MainActivity : Activity() {
             text = "ကိုယ့်အသံနဲ့ ဖတ်မယ်"
             setOnClickListener { speak() }
         }
+        val listenBtn = Button(this).apply {
+            text = "နားထောင်မယ် / ရပ်မယ်"
+            setOnClickListener { togglePlay() }
+        }
         val saveBtn = Button(this).apply {
             text = "အသံဖိုင် သိမ်းမယ်"
             setOnClickListener { saveAudio() }
@@ -126,6 +130,7 @@ class MainActivity : Activity() {
         layout.addView(voiceLabel)
         layout.addView(voiceBar)
         layout.addView(speakBtn)
+        layout.addView(listenBtn)
         layout.addView(saveBtn)
         layout.addView(mergeBtn)
         layout.addView(status)
@@ -175,6 +180,7 @@ class MainActivity : Activity() {
             status.text = "tts_onnx.zip ကို အရင်ရွေးပါ"
             return
         }
+        stopPlayer()
         val text = textToRead()
         val now = speed
         val voice = voiceSpeed
@@ -192,7 +198,6 @@ class MainActivity : Activity() {
                 e.synthesize(text, audioFile(), voice, progress)
                 getSharedPreferences("recap", 0).edit().putFloat("speed", 1f).apply()
             }
-            runOnUiThread { play() }
             "ပြီးပါပြီ ✅ (${(System.currentTimeMillis() - began) / 1000} စက္ကန့်)"
         }
     }
@@ -221,11 +226,30 @@ class MainActivity : Activity() {
     private fun cleanInput() = input.text.toString().trim()
         .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
 
-    private fun play() {
+    private fun stopPlayer() {
         player?.release()
+        player = null
+    }
+
+    private fun togglePlay() {
+        if (player?.isPlaying == true) {
+            stopPlayer()
+            status.text = "ရပ်လိုက်ပါပြီ"
+            return
+        }
+        if (busy || !audioFile().exists()) {
+            status.text = "အသံ အရင်ထုတ်ပါ"
+            return
+        }
+        play()
+    }
+
+    private fun play() {
+        stopPlayer()
         player = MediaPlayer().apply {
             setDataSource(audioFile().absolutePath)
             prepare()
+            setOnCompletionListener { stopPlayer() }
             start()
         }
     }
@@ -253,6 +277,7 @@ class MainActivity : Activity() {
             status.text = "အသံ အရင်ထုတ်ပါ"
             return
         }
+        stopPlayer()
         runJob("ဗီဒီယိုနဲ့ ပေါင်းနေသည်...") {
             val out = File(filesDir, "recap.mp4")
             out.delete()
