@@ -125,15 +125,31 @@ class MainActivity : Activity() {
             return
         }
         val text = textToRead()
+        val segs = segments()
         runJob("အသံထုတ်နေသည်...") {
             val e = engine ?: TtsEngine(modelDir()).also { engine = it }
             val began = System.currentTimeMillis()
-            e.synthesize(text, audioFile()) { i, n ->
+            val progress = { i: Int, n: Int ->
                 runOnUiThread { status.text = "အသံထုတ်နေသည်... $i/$n" }
+            }
+            if (segs != null) {
+                e.synthesizeTimeline(segs, audioFile(), progress)
+            } else {
+                e.synthesize(text, audioFile(), progress)
             }
             runOnUiThread { play() }
             "ပြီးပါပြီ ✅ (${(System.currentTimeMillis() - began) / 1000} စက္ကန့်)"
         }
+    }
+
+    private fun segments(): List<Seg>? = try {
+        val arr = JSONArray(cleanInput())
+        List(arr.length()) {
+            val o = arr.getJSONObject(it)
+            Seg(o.getDouble("start"), o.getDouble("end"), o.getString("text"))
+        }.takeIf { it.isNotEmpty() }
+    } catch (e: Exception) {
+        null
     }
 
     private fun textToRead(): String {

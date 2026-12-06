@@ -14,6 +14,8 @@ import java.util.zip.ZipInputStream
 import kotlin.math.ceil
 import kotlin.math.exp
 
+class Seg(val start: Double, val end: Double, val text: String)
+
 class TtsEngine(dir: File) {
 
     companion object {
@@ -22,6 +24,7 @@ class TtsEngine(dir: File) {
         )
         private const val MELS = 128
         private const val STEPS = 24
+        private const val HOP = 512
         private const val RATE = 44100
         private const val MAX_CHARS = 120
 
@@ -107,7 +110,9 @@ class TtsEngine(dir: File) {
 
     private fun voiceTensor() = tensor(voice, 1, voice.size.toLong())
 
-    private fun chunk(x: LongArray): FloatArray {
+    private class Plan(val n: Int, val mu: FloatArray, val logw: FloatArray)
+
+    private fun plan(x: LongArray): Plan {
         val n = x.size
         val (mu, logw) = run(
             textPart, mapOf(
@@ -116,20 +121,31 @@ class TtsEngine(dir: File) {
                 "c" to voiceTensor()
             )
         )
-        val dur = IntArray(n) { ceil(exp(logw[it])).toInt() }
-        val frames = maxOf(dur.sum(), 1)
-        val muY = FloatArray(MELS * frames)
+        return Plan(n, mu, logw)
+    }
+
+    private fun frames(p: Plan, scale: Double): Int {
+        var s = 0
+        for (i in 0 until p.n) s += ceil(exp(p.logw[i].toDouble()) * scale).toInt()
+        return maxOf(s, 1)
+    }
+
+    private fun render(p: Plan, scale: Double): FloatArray {
+        val n = p.n
+        val dur = IntArray(n) { ceil(exp(p.logw[it].toDouble()) * scale).toInt() }
+        val total = maxOf(dur.sum(), 1)
+        val muY = FloatArray(MELS * total)
         var t = 0
         for (i in 0 until n) {
             repeat(dur[i]) {
-                for (m in 0 until MELS) muY[m * frames + t] = mu[m * n + i]
+                for (m in 0 until MELS) muY[m * total + t] = p.mu[m * n + i]
                 t++
             }
         }
         val random = Random()
-        val z = FloatArray(MELS * frames) { random.nextGaussian().toFloat() }
-        val mask = FloatArray(frames) { 1f }
-        val len = frames.toLong()
+        val z = FloatArray(MELS * total) { random.nextGaussian().toFloat() }
+        val mask = FloatArray(total) { 1f }
+        val len = total.toLong()
         for (step in 0 until STEPS) {
             val v = run(
                 decoder, mapOf(
@@ -150,19 +166,73 @@ class TtsEngine(dir: File) {
         require(parts.isNotEmpty()) { "ဖတ်စရာ မြန်မာစာ မရှိပါ" }
         val audio = parts.mapIndexed { i, x ->
             progress(i + 1, parts.size)
-            chunk(x)
+            render(plan(x), 1.0)
         }
         writeWav(out, audio)
     }
 
-    private fun writeWav(out: File, audio: List<FloatArray>) {
-        val size = audio.sumOf { it.size } * 2
+    // JSON ရဲ့ start/end အချိန်အတိုင်း အသံကို နေရာချထုတ်ခြင်း
+    fun synthesizeTimeline(segs: List<Seg>, out: File, progress: (Int, Int) -> Unit) {
+        require(segs.isNotEmpty()) { "အပိုင်း မရှိပါ" }
+        java.io.RandomAccessFile(out, "rw").use { f ->
+            f.setLength(0)
+            f.write(ByteArray(44))
+            var written = 0L
+
+            fun silence(samples: Long) {
+                var left = samples * 2
+                val zeros = ByteArray(65536)
+                while (left > 0) {
+                    val k = minOf(left, zeros.size.toLong()).toInt()
+                    f.write(zeros, 0, k)
+                    left -= k
+                }
+            }
+
+            fun pcm(a: FloatArray) {
+                val buf = ByteBuffer.allocate(a.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+                for (s in a) buf.putShort((s.coerceIn(-1f, 1f) * 32767).toInt().toShort())
+                f.write(buf.array())
+                written += a.size
+            }
+
+            for ((i, s) in segs.withIndex()) {
+                progress(i + 1, segs.size)
+                val parts = split(s.text).map { tokens(it) }.filter { it.isNotEmpty() }
+                if (parts.isEmpty()) continue
+                val plans = parts.map { plan(it) }
+                val slot = ((s.end - s.start) * RATE / HOP).toInt()
+                val natural = plans.sumOf { frames(it, 1.0) }
+                // အချိန်ကွက်ထက် ရှည်ရင် အများဆုံး ၁.၃၃ ဆ မြန်အောင်၊ တိုရင် မူလအတိုင်း
+                val scale = (slot.toDouble() / natural).coerceIn(0.75, 1.0)
+                val audio = plans.map { render(it, scale) }
+                val begin = maxOf((s.start * RATE).toLong(), written)
+                silence(begin - written)
+                written = begin
+                audio.forEach { pcm(it) }
+            }
+            val endSample = (segs.last().end * RATE).toLong()
+            if (endSample > written) {
+                silence(endSample - written)
+                written = endSample
+            }
+            f.seek(0)
+            f.write(wavHeader((written * 2).toInt()))
+        }
+    }
+
+    private fun wavHeader(size: Int): ByteArray {
         val head = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
         head.put("RIFF".toByteArray()).putInt(36 + size).put("WAVEfmt ".toByteArray())
         head.putInt(16).putShort(1).putShort(1).putInt(RATE).putInt(RATE * 2)
         head.putShort(2).putShort(16).put("data".toByteArray()).putInt(size)
+        return head.array()
+    }
+
+    private fun writeWav(out: File, audio: List<FloatArray>) {
+        val size = audio.sumOf { it.size } * 2
         out.outputStream().buffered().use { stream ->
-            stream.write(head.array())
+            stream.write(wavHeader(size))
             for (part in audio) {
                 val pcm = ByteBuffer.allocate(part.size * 2).order(ByteOrder.LITTLE_ENDIAN)
                 for (s in part) pcm.putShort((s.coerceIn(-1f, 1f) * 32767).toInt().toShort())
