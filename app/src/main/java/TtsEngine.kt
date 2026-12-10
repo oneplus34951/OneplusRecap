@@ -172,8 +172,9 @@ class TtsEngine(dir: File) {
     }
 
     // JSON ရဲ့ start/end အချိန်အတိုင်း အသံကို နေရာချထုတ်ခြင်း
-    fun synthesizeTimeline(segs: List<Seg>, out: File, voice: Double, progress: (Int, Int) -> Unit) {
+    fun synthesizeTimeline(segs: List<Seg>, out: File, voice: Double, progress: (Int, Int) -> Unit): List<Seg> {
         require(segs.isNotEmpty()) { "အပိုင်း မရှိပါ" }
+        val spans = ArrayList<Seg>()
         java.io.RandomAccessFile(out, "rw").use { f ->
             f.setLength(0)
             f.write(ByteArray(44))
@@ -210,6 +211,7 @@ class TtsEngine(dir: File) {
                 silence(begin - written)
                 written = begin
                 audio.forEach { pcm(it) }
+                spans.add(Seg(begin.toDouble() / RATE, written.toDouble() / RATE, s.text))
             }
             val endSample = (segs.last().end * RATE).toLong()
             if (endSample > written) {
@@ -219,6 +221,7 @@ class TtsEngine(dir: File) {
             f.seek(0)
             f.write(wavHeader((written * 2).toInt()))
         }
+        return spans
     }
 
     private fun wavHeader(size: Int): ByteArray {

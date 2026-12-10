@@ -15,6 +15,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import org.json.JSONArray
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -30,6 +31,7 @@ class MainActivity : Activity() {
     private val modelCode = 1002
     private val saveCode = 1003
     private val saveVideoCode = 1004
+    private val saveSrtCode = 1005
     private var videoUri: Uri? = null
     private var speed = 1.0
     private var voiceSpeed = 1.0
@@ -103,6 +105,10 @@ class MainActivity : Activity() {
             text = "ကိုယ့်အသံနဲ့ ဖတ်မယ်"
             setOnClickListener { speak() }
         }
+        val srtBtn = Button(this).apply {
+            text = "စာတန်း (SRT) သိမ်းမယ်"
+            setOnClickListener { saveSrt() }
+        }
         val listenBtn = Button(this).apply {
             text = "နားထောင်မယ် / ရပ်မယ်"
             setOnClickListener { togglePlay() }
@@ -132,6 +138,7 @@ class MainActivity : Activity() {
         layout.addView(speakBtn)
         layout.addView(listenBtn)
         layout.addView(saveBtn)
+        layout.addView(srtBtn)
         layout.addView(mergeBtn)
         layout.addView(status)
 
@@ -192,9 +199,11 @@ class MainActivity : Activity() {
                 runOnUiThread { status.text = "အသံထုတ်နေသည်... $i/$n" }
             }
             if (segs != null) {
-                e.synthesizeTimeline(segs, audioFile(), voice, progress)
+                val spans = e.synthesizeTimeline(segs, audioFile(), voice, progress)
+                File(filesDir, "recap.srt").writeText(toSrt(spans))
                 getSharedPreferences("recap", 0).edit().putFloat("speed", now.toFloat()).apply()
             } else {
+                File(filesDir, "recap.srt").delete()
                 e.synthesize(text, audioFile(), voice, progress)
                 getSharedPreferences("recap", 0).edit().putFloat("speed", 1f).apply()
             }
@@ -267,6 +276,34 @@ class MainActivity : Activity() {
         startActivityForResult(intent, saveCode)
     }
 
+    private fun srtTime(sec: Double): String {
+        val ms = Math.round(sec * 1000)
+        return String.format(Locale.US, "%02d:%02d:%02d,%03d", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000)
+    }
+
+    private fun toSrt(spans: List<Seg>): String {
+        val sb = StringBuilder()
+        spans.forEachIndexed { i, s ->
+            sb.append(i + 1).append('\n')
+            sb.append(srtTime(s.start)).append(" --> ").append(srtTime(s.end)).append('\n')
+            sb.append(s.text.trim()).append("\n\n")
+        }
+        return sb.toString()
+    }
+
+    private fun saveSrt() {
+        if (busy || !File(filesDir, "recap.srt").exists()) {
+            status.text = "JSON နဲ့ အသံ အရင်ထုတ်ပါ"
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/x-subrip"
+            putExtra(Intent.EXTRA_TITLE, "recap.srt")
+        }
+        startActivityForResult(intent, saveSrtCode)
+    }
+
     private fun mergeVideo() {
         val uri = videoUri
         if (uri == null) {
@@ -330,6 +367,15 @@ class MainActivity : Activity() {
                 engine = null
                 contentResolver.openInputStream(uri)!!.use { TtsEngine.install(it, modelDir()) }
                 "Model ထည့်ပြီးပါပြီ ✅"
+            }
+        }
+        if (requestCode == saveSrtCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            runJob("စာတန်း သိမ်းနေသည်...") {
+                contentResolver.openOutputStream(uri)!!.use { out ->
+                    File(filesDir, "recap.srt").inputStream().use { it.copyTo(out) }
+                }
+                "စာတန်း သိမ်းပြီးပါပြီ ✅"
             }
         }
         if (requestCode == saveVideoCode && resultCode == RESULT_OK) {
