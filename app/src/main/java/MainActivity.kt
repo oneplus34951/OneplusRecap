@@ -12,7 +12,9 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.WindowManager
+import android.graphics.BitmapFactory
 import android.widget.AdapterView
+import android.widget.CheckBox
 import android.widget.ArrayAdapter
 import android.widget.HorizontalScrollView
 import android.widget.Spinner
@@ -60,6 +62,11 @@ class MainActivity : Activity() {
     private val saveVideoCode = 1004
     private val saveSrtCode = 1005
     private val fontCode = 1006
+    private val logoCode = 1007
+    private val edit = EditState()
+    private val syncers = ArrayList<() -> Unit>()
+    private lateinit var targetRow: View
+    private val targetBtns = ArrayList<Button>()
     private val style = SubStyle()
     private lateinit var preview: SubPreview
     private lateinit var fontSpinner: Spinner
@@ -176,12 +183,18 @@ class MainActivity : Activity() {
         layout.addView(srtBtn)
         layout.addView(mergeBtn)
         loadStyle()
+        createPreview()
         buildSubtitleUi(layout)
-        layout.addView(status)
 
+        status.maxLines = 4
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(preview)
+        root.addView(targetRow)
+        root.addView(status)
         val scroll = ScrollView(this)
         scroll.addView(layout)
-        setContentView(scroll)
+        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
 
         if (TtsEngine.isInstalled(modelDir())) {
             status.text = "Model ရှိပြီးသားပါ ✅"
@@ -359,7 +372,24 @@ class MainActivity : Activity() {
         style.sizeFrac = p.getFloat("sub_size", 0.052f)
         style.cx = p.getFloat("sub_cx", 0.5f)
         style.cy = p.getFloat("sub_cy", 0.85f)
+        style.outlineColor = p.getInt("sub_ocolor", Color.BLACK)
+        style.outlineFrac = p.getFloat("sub_ofrac", 0f)
         style.typeface = loadFont(p.getString("sub_font", "") ?: "")
+        edit.flip = p.getBoolean("e_flip", false)
+        edit.filter = p.getInt("e_filter", 0)
+        edit.blurOn = p.getBoolean("e_blur_on", false)
+        edit.blurCx = p.getFloat("e_bcx", 0.5f)
+        edit.blurCy = p.getFloat("e_bcy", 0.88f)
+        edit.blurW = p.getFloat("e_bw", 0.8f)
+        edit.blurH = p.getFloat("e_bh", 0.12f)
+        edit.blurAlpha = p.getFloat("e_balpha", 1f)
+        edit.blurRadius = p.getFloat("e_brad", 0.03f)
+        edit.logoCx = p.getFloat("e_lcx", 0.88f)
+        edit.logoCy = p.getFloat("e_lcy", 0.1f)
+        edit.logoSize = p.getFloat("e_lsize", 0.15f)
+        edit.logoAlpha = p.getFloat("e_lalpha", 1f)
+        val lf = File(filesDir, "logo.png")
+        if (lf.exists()) edit.logo = BitmapFactory.decodeFile(lf.absolutePath)
     }
 
     private fun saveStyle() {
@@ -370,6 +400,21 @@ class MainActivity : Activity() {
             .putFloat("sub_size", style.sizeFrac)
             .putFloat("sub_cx", style.cx)
             .putFloat("sub_cy", style.cy)
+            .putInt("sub_ocolor", style.outlineColor)
+            .putFloat("sub_ofrac", style.outlineFrac)
+            .putBoolean("e_flip", edit.flip)
+            .putInt("e_filter", edit.filter)
+            .putBoolean("e_blur_on", edit.blurOn)
+            .putFloat("e_bcx", edit.blurCx)
+            .putFloat("e_bcy", edit.blurCy)
+            .putFloat("e_bw", edit.blurW)
+            .putFloat("e_bh", edit.blurH)
+            .putFloat("e_balpha", edit.blurAlpha)
+            .putFloat("e_brad", edit.blurRadius)
+            .putFloat("e_lcx", edit.logoCx)
+            .putFloat("e_lcy", edit.logoCy)
+            .putFloat("e_lsize", edit.logoSize)
+            .putFloat("e_lalpha", edit.logoAlpha)
             .apply()
     }
 
@@ -456,23 +501,88 @@ class MainActivity : Activity() {
         setPadding(0, 24, 0, 0)
     }
 
-    private fun buildSubtitleUi(layout: LinearLayout) {
-        layout.addView(label("──── စာတန်း (ဗီဒီယိုပုံထဲ ထည့်မယ်) ────"))
-        preview = SubPreview(this, style).apply {
-            onDrop = { saveStyle() }
+    private fun createPreview() {
+        preview = SubPreview(this, style, edit).apply {
+            onDrop = {
+                saveStyle()
+                syncers.forEach { it() }
+            }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = 16
-            }
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
-        layout.addView(preview)
+        val names = listOf("စာတန်း", "Blur", "Logo", "ဗီဒီယို Zoom")
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        names.forEachIndexed { i, n ->
+            val b = Button(this).apply {
+                text = n
+                textSize = 12f
+                minWidth = 0
+                minimumWidth = 0
+                setOnClickListener {
+                    edit.target = i
+                    paintTargets()
+                    preview.invalidate()
+                }
+            }
+            targetBtns.add(b)
+            row.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        targetRow = row
+        paintTargets()
+    }
+
+    private fun paintTargets() {
+        targetBtns.forEachIndexed { i, b ->
+            b.setBackgroundColor(if (i == edit.target) Color.parseColor("#FF9800") else Color.LTGRAY)
+        }
+    }
+
+    private fun addSeek(
+        layout: LinearLayout,
+        title: String,
+        max: Int,
+        read: () -> Int,
+        fmt: (Int) -> String,
+        onSet: (Int) -> Unit
+    ) {
+        val lab = label("")
+        val bar = SeekBar(this)
+        bar.max = max
+        bar.progress = read().coerceIn(0, max)
+        lab.text = title + " " + fmt(bar.progress)
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(b: SeekBar?, p: Int, fromUser: Boolean) {
+                lab.text = title + " " + fmt(p)
+                if (fromUser) {
+                    onSet(p)
+                    preview.invalidateBase()
+                }
+            }
+
+            override fun onStartTrackingTouch(b: SeekBar?) {}
+
+            override fun onStopTrackingTouch(b: SeekBar?) {
+                saveStyle()
+            }
+        })
+        syncers.add { bar.progress = read().coerceIn(0, max) }
+        layout.addView(lab)
+        layout.addView(bar)
+    }
+
+    private fun section(layout: LinearLayout, title: String) {
+        layout.addView(label("━━ $title ━━").apply { textSize = 18f })
+    }
+
+    private fun buildSubtitleUi(layout: LinearLayout) {
         layout.addView(TextView(this).apply {
-            text = "☝ စာတန်းကို လက်နဲ့ ဆွဲရွှေ့ပါ"
-            gravity = Gravity.CENTER
+            text = "☝ အပေါ်က ပုံထဲမှာ အပေါ်က ခလုတ် (စာတန်း / Blur / Logo / Zoom) တစ်ခုရွေးပြီး လက်ညှိုးနဲ့ ဆွဲရွှေ့ပါ။ လက်နှစ်ချောင်းနဲ့ ချဲ့/ချုံ့ပါ။"
+            setPadding(0, 24, 0, 0)
         })
 
+        // ---------- subtitle ----------
+        section(layout, "စာတန်း")
         layout.addView(label("ဖောင့်"))
         fontSpinner = Spinner(this)
         layout.addView(fontSpinner)
@@ -513,63 +623,135 @@ class MainActivity : Activity() {
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
 
-        val textColors = listOf(
+        val colors10 = listOf(
             Color.WHITE, Color.BLACK, Color.YELLOW, Color.RED, Color.BLUE,
             Color.rgb(255, 105, 180), Color.rgb(128, 0, 128), Color.GREEN,
             Color.rgb(255, 152, 0), Color.CYAN
         )
         layout.addView(label("စာလုံးအရောင်"))
-        layout.addView(swatchRow(textColors, { style.textColor }) { style.textColor = it })
+        layout.addView(swatchRow(colors10, { style.textColor }) { style.textColor = it })
+
+        layout.addView(label("စာလုံးအနား (Outline) အရောင်"))
+        layout.addView(swatchRow(colors10, { style.outlineColor }) { style.outlineColor = it })
+        addSeek(layout, "Outline အထူ (0 = မရှိ)", 100, { (style.outlineFrac * 400).toInt() }, { "$it" }) {
+            style.outlineFrac = it / 400f
+        }
 
         val bgColors = listOf(
             Color.WHITE, Color.BLACK, Color.RED, Color.BLUE, Color.YELLOW,
             Color.rgb(255, 105, 180), Color.rgb(128, 0, 128)
         )
-        layout.addView(label("နောက်ခံအရောင်"))
+        layout.addView(label("စာတန်းနောက်ခံအရောင်"))
         layout.addView(swatchRow(bgColors, { style.bgColor }) { style.bgColor = it })
+        addSeek(layout, "နောက်ခံ Opacity", 100, { style.bgAlpha * 100 / 255 }, { "$it%" }) {
+            style.bgAlpha = it * 255 / 100
+        }
+        addSeek(layout, "စာလုံးအရွယ်", 100, { ((style.sizeFrac - 0.02f) / 0.0008f).toInt() }, { "$it" }) {
+            style.sizeFrac = 0.02f + it * 0.0008f
+        }
 
-        val alphaLabel = label("နောက်ခံ အလင်းပိတ်မှု ${style.bgAlpha * 100 / 255}%")
-        layout.addView(alphaLabel)
-        layout.addView(SeekBar(this).apply {
-            max = 100
-            progress = style.bgAlpha * 100 / 255
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
-                    style.bgAlpha = p * 255 / 100
-                    alphaLabel.text = "နောက်ခံ အလင်းပိတ်မှု $p%"
-                    preview.invalidate()
+        // ---------- blur ----------
+        section(layout, "Blur (မူရင်းစာတန်း အုပ်ဖို့)")
+        layout.addView(CheckBox(this).apply {
+            text = "Blur ဖွင့်မယ်"
+            isChecked = edit.blurOn
+            setOnCheckedChangeListener { _, on ->
+                edit.blurOn = on
+                if (on) {
+                    edit.target = 1
+                    paintTargets()
                 }
-
-                override fun onStartTrackingTouch(bar: SeekBar?) {}
-
-                override fun onStopTrackingTouch(bar: SeekBar?) {
-                    saveStyle()
-                }
-            })
+                preview.invalidateBase()
+                saveStyle()
+            }
         })
+        addSeek(layout, "Blur ပြင်းအား", 100, { ((edit.blurRadius - 0.005f) / 0.0005f).toInt() }, { "$it" }) {
+            edit.blurRadius = 0.005f + it * 0.0005f
+        }
+        addSeek(layout, "Blur Opacity", 100, { (edit.blurAlpha * 100).toInt() }, { "$it%" }) {
+            edit.blurAlpha = it / 100f
+        }
+        addSeek(layout, "Blur အကျယ်", 100, { ((edit.blurW - 0.05f) / 0.0095f).toInt() }, { "$it" }) {
+            edit.blurW = 0.05f + it * 0.0095f
+        }
+        addSeek(layout, "Blur အမြင့်", 100, { ((edit.blurH - 0.03f) / 0.0097f).toInt() }, { "$it" }) {
+            edit.blurH = 0.03f + it * 0.0097f
+        }
 
-        val sizeLabel = label("စာလုံးအရွယ် ${Math.round(style.sizeFrac * 1000)}")
-        layout.addView(sizeLabel)
-        layout.addView(SeekBar(this).apply {
-            max = 100
-            progress = ((style.sizeFrac - 0.02f) / 0.0008f).toInt().coerceIn(0, 100)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
-                    style.sizeFrac = 0.02f + p * 0.0008f
-                    sizeLabel.text = "စာလုံးအရွယ် ${Math.round(style.sizeFrac * 1000)}"
-                    preview.invalidate()
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar?) {}
-
-                override fun onStopTrackingTouch(bar: SeekBar?) {
-                    saveStyle()
-                }
-            })
-        })
-
+        // ---------- video ----------
+        section(layout, "ဗီဒီယို (Zoom / Mirror / Filter)")
+        addSeek(layout, "Zoom", 300, { ((edit.zoom - 1f) * 100).toInt() }, { "${1 + it / 100.0}x" }) {
+            edit.zoom = 1f + it / 100f
+            edit.clampPan()
+        }
         layout.addView(Button(this).apply {
-            text = "စာတန်းပါ ဗီဒီယို ထုတ်မယ်"
+            text = "Zoom ပြန်ထားမယ်"
+            setOnClickListener {
+                edit.zoom = 1f
+                edit.panX = 0.5f
+                edit.panY = 0.5f
+                syncers.forEach { s -> s() }
+                preview.invalidateBase()
+            }
+        })
+        layout.addView(CheckBox(this).apply {
+            text = "ဘယ်ညာ ပြောင်းမယ် (Mirror / Flip)"
+            isChecked = edit.flip
+            setOnCheckedChangeListener { _, on ->
+                edit.flip = on
+                preview.invalidateBase()
+                saveStyle()
+            }
+        })
+        layout.addView(label("Filter"))
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, Filters.names
+            )
+            setSelection(edit.filter)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.filter = pos
+                    preview.invalidate()
+                    saveStyle()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+
+        // ---------- logo ----------
+        section(layout, "Channel Logo")
+        val logoRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        logoRow.addView(Button(this).apply {
+            text = "Logo ရွေးမယ်"
+            setOnClickListener {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                }
+                startActivityForResult(i, logoCode)
+            }
+        })
+        logoRow.addView(Button(this).apply {
+            text = "Logo ဖျက်မယ်"
+            setOnClickListener {
+                edit.logo = null
+                File(filesDir, "logo.png").delete()
+                preview.invalidate()
+            }
+        })
+        layout.addView(logoRow)
+        addSeek(layout, "Logo အရွယ်", 100, { ((edit.logoSize - 0.04f) / 0.0056f).toInt() }, { "$it" }) {
+            edit.logoSize = 0.04f + it * 0.0056f
+        }
+        addSeek(layout, "Logo Opacity", 100, { (edit.logoAlpha * 100).toInt() }, { "$it%" }) {
+            edit.logoAlpha = it / 100f
+        }
+
+        section(layout, "ထုတ်ရန်")
+        layout.addView(Button(this).apply {
+            text = "ပြင်ဆင်ပြီး ဗီဒီယို ထုတ်မယ်"
             setOnClickListener { burnVideo() }
         })
     }
@@ -595,6 +777,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 vidW = w
                 vidH = h
+                edit.zoom = 1f
+                edit.panX = 0.5f
+                edit.panY = 0.5f
                 preview.frame = f
                 if (first != null) preview.sample = first
             }
@@ -610,8 +795,8 @@ class MainActivity : Activity() {
             return
         }
         val spansFile = File(filesDir, "recap_spans.json")
-        if (busy || !audioFile().exists() || !spansFile.exists()) {
-            status.text = "JSON ထည့်ပြီး ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ"
+        if (busy || !audioFile().exists()) {
+            status.text = "ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ"
             return
         }
         if (vidW <= 0 || vidH <= 0) {
@@ -620,12 +805,13 @@ class MainActivity : Activity() {
         }
         stopPlayer()
         val used = prefs.getFloat("speed", 1f).toDouble()
-        val arr = JSONArray(spansFile.readText())
+        val arr = if (spansFile.exists()) JSONArray(spansFile.readText()) else JSONArray()
         val src = List(arr.length()) {
             val o = arr.getJSONObject(it)
             Seg(o.getDouble("s") * used, o.getDouble("e") * used, o.getString("t"))
         }
-        val overlay = SubOverlay(src, vidW, vidH, style.copy())
+        val ed = edit.copy()
+        val overlay = SubOverlay(src, vidW, vidH, style.copy(), ed)
         val tmp = File(cacheDir, "burn.mp4")
         tmp.delete()
         busy = true
@@ -637,7 +823,10 @@ class MainActivity : Activity() {
                 .setEffects(
                     Effects(
                         emptyList<AudioProcessor>(),
-                        listOf<androidx.media3.common.Effect>(OverlayEffect(ImmutableList.of<TextureOverlay>(overlay)))
+                        buildList<androidx.media3.common.Effect> {
+                            if (ed.needsVideoEffect()) add(EditEffect(ed))
+                            add(OverlayEffect(ImmutableList.of<TextureOverlay>(overlay)))
+                        }
                     )
                 )
                 .build()
@@ -757,6 +946,26 @@ class MainActivity : Activity() {
                 engine = null
                 contentResolver.openInputStream(uri)!!.use { TtsEngine.install(it, modelDir()) }
                 "Model ထည့်ပြီးပါပြီ ✅"
+            }
+        }
+        if (requestCode == logoCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, opts) }
+                var sample = 1
+                while (opts.outWidth / sample > 600) sample *= 2
+                val bmp = contentResolver.openInputStream(uri)!!.use {
+                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+                }!!
+                File(filesDir, "logo.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                edit.logo = bmp
+                edit.target = 2
+                paintTargets()
+                preview.invalidate()
+                status.text = "Logo ထည့်ပြီးပါပြီ ✅ ဆွဲရွှေ့ပါ"
+            } catch (e: Throwable) {
+                status.text = "Logo မဖတ်နိုင်ပါ ❌ ${e.message}"
             }
         }
         if (requestCode == fontCode && resultCode == RESULT_OK) {

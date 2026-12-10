@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -11,6 +12,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import androidx.media3.effect.BitmapOverlay
 
@@ -21,6 +23,8 @@ class SubStyle {
     var sizeFrac = 0.052f
     var cx = 0.5f
     var cy = 0.85f
+    var outlineColor = Color.BLACK
+    var outlineFrac = 0f
     var typeface: Typeface? = null
 
     fun copy(): SubStyle {
@@ -31,6 +35,8 @@ class SubStyle {
         s.sizeFrac = sizeFrac
         s.cx = cx
         s.cy = cy
+        s.outlineColor = outlineColor
+        s.outlineFrac = outlineFrac
         s.typeface = typeface
         return s
     }
@@ -62,27 +68,55 @@ object SubRender {
         }
         c.save()
         c.translate(left + rw / 2 - wrapW / 2f, top + pad)
+        if (st.outlineFrac > 0f) {
+            val op = TextPaint(tp)
+            op.style = Paint.Style.STROKE
+            op.strokeWidth = tp.textSize * st.outlineFrac
+            op.strokeJoin = Paint.Join.ROUND
+            op.color = st.outlineColor
+            StaticLayout.Builder.obtain(text, 0, text.length, op, wrapW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .build()
+                .draw(c)
+        }
         layout.draw(c)
         c.restore()
     }
 
-    fun render(w: Int, h: Int, text: String, st: SubStyle): Bitmap {
+    fun drawLogo(c: Canvas, w: Int, h: Int, e: EditState) {
+        val lg = e.logo ?: return
+        if (lg.width <= 0) return
+        val lw = e.logoSize * w
+        val lh = lw * lg.height / lg.width
+        val left = (e.logoCx * w - lw / 2).coerceIn(0f, maxOf(0f, w - lw))
+        val top = (e.logoCy * h - lh / 2).coerceIn(0f, maxOf(0f, h - lh))
+        val p = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        p.alpha = (e.logoAlpha * 255).toInt().coerceIn(0, 255)
+        c.drawBitmap(lg, null, RectF(left, top, left + lw, top + lh), p)
+    }
+
+    fun render(w: Int, h: Int, text: String?, st: SubStyle, e: EditState): Bitmap {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        drawOn(Canvas(b), w, h, text, st)
+        val c = Canvas(b)
+        drawLogo(c, w, h, e)
+        if (text != null) drawOn(c, w, h, text, st)
         return b
     }
 }
 
-// spans: source-video timeline (seconds). Bitmap is full frame size, so position is baked in.
+// spans: source-video timeline (seconds). Bitmap is full frame size, so positions are baked in.
 class SubOverlay(
     private val spans: List<Seg>,
     private val w: Int,
     private val h: Int,
-    private val style: SubStyle
+    private val style: SubStyle,
+    private val edit: EditState
 ) : BitmapOverlay() {
-    private val blank: Bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+    private val gap: Bitmap =
+        if (edit.logo != null) SubRender.render(w, h, null, style, edit)
+        else Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
     private var curIdx = -2
-    private var cur: Bitmap = blank
+    private var cur: Bitmap = gap
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         val t = presentationTimeUs / 1_000_000.0
@@ -95,30 +129,46 @@ class SubOverlay(
         }
         if (idx != curIdx) {
             curIdx = idx
-            cur = if (idx < 0) blank else SubRender.render(w, h, spans[idx].text, style)
+            cur = if (idx < 0) gap else SubRender.render(w, h, spans[idx].text, style, edit)
         }
         return cur
     }
 }
 
-class SubPreview(ctx: Context, private val style: SubStyle) : View(ctx) {
+class SubPreview(ctx: Context, private val style: SubStyle, private val edit: EditState) : View(ctx) {
     var frame: Bitmap? = null
         set(v) {
             field = v
+            dirty = true
             requestLayout()
             invalidate()
         }
     var sample = "စာတန်း နမူနာ"
     var onDrop: (() -> Unit)? = null
-    private var dx = 0f
-    private var dy = 0f
+
+    private var dirty = true
+    private var base: Bitmap? = null
+    private var blurred: Bitmap? = null
+    private var lastX = 0f
+    private var lastY = 0f
     private val bgPaint = Paint().apply { color = Color.DKGRAY }
+    private val scaleDet = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(d: ScaleGestureDetector): Boolean {
+            applyScale(d.scaleFactor)
+            return true
+        }
+    })
+
+    fun invalidateBase() {
+        dirty = true
+        invalidate()
+    }
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val maxW = MeasureSpec.getSize(wSpec).toFloat()
         val f = frame
         val ar = if (f != null && f.width > 0) f.height.toFloat() / f.width else 0.5625f
-        val maxH = resources.displayMetrics.heightPixels * 0.55f
+        val maxH = resources.displayMetrics.heightPixels * 0.36f
         var w = maxW
         var h = w * ar
         if (h > maxH) {
@@ -128,27 +178,136 @@ class SubPreview(ctx: Context, private val style: SubStyle) : View(ctx) {
         setMeasuredDimension(w.toInt(), h.toInt())
     }
 
-    override fun onDraw(canvas: Canvas) {
-        val f = frame
-        if (f != null) {
-            canvas.drawBitmap(f, null, RectF(0f, 0f, width.toFloat(), height.toFloat()), null)
-        } else {
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+    private fun ensureBase() {
+        val f = frame ?: return
+        val b0 = base
+        if (!dirty && b0 != null && b0.width == width && b0.height == height) return
+        if (width <= 0 || height <= 0) return
+        val vw = width.toFloat()
+        val vh = height.toFloat()
+        val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.translate(vw * 0.5f, vh * 0.5f)
+        c.scale(edit.zoom, edit.zoom)
+        c.translate(-edit.panX * vw, -edit.panY * vh)
+        if (edit.flip) {
+            c.translate(vw, 0f)
+            c.scale(-1f, 1f)
         }
+        c.drawBitmap(f, null, RectF(0f, 0f, vw, vh), Paint(Paint.FILTER_BITMAP_FLAG))
+        base = b
+        val k = maxOf(2, (edit.blurRadius * width / 2).toInt())
+        val small = Bitmap.createScaledBitmap(b, maxOf(1, width / k), maxOf(1, height / k), true)
+        blurred = Bitmap.createScaledBitmap(small, width, height, true)
+        dirty = false
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val vw = width.toFloat()
+        val vh = height.toFloat()
+        ensureBase()
+        val b = base
+        if (frame == null || b == null) {
+            canvas.drawRect(0f, 0f, vw, vh, bgPaint)
+        } else {
+            val fp = Paint(Paint.FILTER_BITMAP_FLAG)
+            fp.colorFilter = ColorMatrixColorFilter(Filters.colorMatrix(edit.filter))
+            canvas.drawBitmap(b, 0f, 0f, fp)
+            val bl = blurred
+            if (edit.blurOn && bl != null) {
+                canvas.save()
+                canvas.clipRect(blurRect())
+                fp.alpha = (edit.blurAlpha * 255).toInt().coerceIn(0, 255)
+                canvas.drawBitmap(bl, 0f, 0f, fp)
+                canvas.restore()
+            }
+        }
+        if (edit.blurOn && edit.target == 1) {
+            val r = blurRect()
+            val p = Paint()
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 3f
+            p.color = Color.WHITE
+            canvas.drawRect(r, p)
+            p.strokeWidth = 1f
+            p.color = Color.BLACK
+            canvas.drawRect(r, p)
+        }
+        SubRender.drawLogo(canvas, width, height, edit)
         SubRender.drawOn(canvas, width, height, sample, style)
     }
 
+    private fun blurRect(): RectF {
+        val vw = width.toFloat()
+        val vh = height.toFloat()
+        return RectF(
+            (edit.blurCx - edit.blurW / 2) * vw,
+            (edit.blurCy - edit.blurH / 2) * vh,
+            (edit.blurCx + edit.blurW / 2) * vw,
+            (edit.blurCy + edit.blurH / 2) * vh
+        )
+    }
+
+    private fun applyScale(f: Float) {
+        when (edit.target) {
+            0 -> style.sizeFrac = (style.sizeFrac * f).coerceIn(0.02f, 0.1f)
+            1 -> {
+                edit.blurW = (edit.blurW * f).coerceIn(0.05f, 1f)
+                edit.blurH = (edit.blurH * f).coerceIn(0.03f, 1f)
+            }
+            2 -> edit.logoSize = (edit.logoSize * f).coerceIn(0.04f, 0.6f)
+            else -> {
+                edit.zoom = (edit.zoom * f).coerceIn(1f, 4f)
+                edit.clampPan()
+                dirty = true
+            }
+        }
+        invalidate()
+    }
+
+    private fun drag(dx: Float, dy: Float) {
+        when (edit.target) {
+            0 -> {
+                style.cx = (style.cx + dx).coerceIn(0f, 1f)
+                style.cy = (style.cy + dy).coerceIn(0f, 1f)
+            }
+            1 -> {
+                edit.blurCx = (edit.blurCx + dx).coerceIn(0f, 1f)
+                edit.blurCy = (edit.blurCy + dy).coerceIn(0f, 1f)
+            }
+            2 -> {
+                edit.logoCx = (edit.logoCx + dx).coerceIn(0f, 1f)
+                edit.logoCy = (edit.logoCy + dy).coerceIn(0f, 1f)
+            }
+            else -> {
+                edit.panX -= dx / edit.zoom
+                edit.panY -= dy / edit.zoom
+                edit.clampPan()
+                dirty = true
+            }
+        }
+        invalidate()
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        when (e.action) {
+        scaleDet.onTouchEvent(e)
+        when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                dx = style.cx - e.x / width
-                dy = style.cy - e.y / height
+                lastX = e.x
+                lastY = e.y
             }
             MotionEvent.ACTION_MOVE -> {
-                style.cx = (e.x / width + dx).coerceIn(0f, 1f)
-                style.cy = (e.y / height + dy).coerceIn(0f, 1f)
-                invalidate()
+                if (e.pointerCount == 1 && !scaleDet.isInProgress) {
+                    drag((e.x - lastX) / width, (e.y - lastY) / height)
+                    lastX = e.x
+                    lastY = e.y
+                }
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val i = if (e.actionIndex == 0) 1 else 0
+                lastX = e.getX(i)
+                lastY = e.getY(i)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 parent?.requestDisallowInterceptTouchEvent(false)
