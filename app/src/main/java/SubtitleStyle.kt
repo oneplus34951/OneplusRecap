@@ -43,8 +43,18 @@ class SubStyle {
 }
 
 object SubRender {
-    fun drawOn(c: Canvas, w: Int, h: Int, text: String, st: SubStyle) {
-        if (text.isBlank()) return
+    private class Info(
+        val layout: StaticLayout,
+        val tp: TextPaint,
+        val wrapW: Int,
+        val pad: Float,
+        val rw: Float,
+        val rh: Float,
+        val left: Float,
+        val top: Float
+    )
+
+    private fun measure(w: Int, h: Int, text: String, st: SubStyle): Info {
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
         tp.color = st.textColor
         tp.textSize = st.sizeFrac * w
@@ -60,39 +70,59 @@ object SubRender {
         val rh = layout.height + 2 * pad
         val left = (st.cx * w - rw / 2).coerceIn(0f, maxOf(0f, w - rw))
         val top = (st.cy * h - rh / 2).coerceIn(0f, maxOf(0f, h - rh))
+        return Info(layout, tp, wrapW, pad, rw, rh, left, top)
+    }
+
+    fun bounds(w: Int, h: Int, text: String, st: SubStyle): RectF? {
+        if (text.isBlank()) return null
+        val i = measure(w, h, text, st)
+        return RectF(i.left, i.top, i.left + i.rw, i.top + i.rh)
+    }
+
+    fun drawOn(c: Canvas, w: Int, h: Int, text: String, st: SubStyle) {
+        if (text.isBlank()) return
+        val i = measure(w, h, text, st)
         if (st.bgAlpha > 0) {
             val bg = Paint(Paint.ANTI_ALIAS_FLAG)
             bg.color = st.bgColor
             bg.alpha = st.bgAlpha
-            c.drawRoundRect(RectF(left, top, left + rw, top + rh), pad * 0.6f, pad * 0.6f, bg)
+            c.drawRoundRect(
+                RectF(i.left, i.top, i.left + i.rw, i.top + i.rh), i.pad * 0.6f, i.pad * 0.6f, bg
+            )
         }
         c.save()
-        c.translate(left + rw / 2 - wrapW / 2f, top + pad)
+        c.translate(i.left + i.rw / 2 - i.wrapW / 2f, i.top + i.pad)
         if (st.outlineFrac > 0f) {
-            val op = TextPaint(tp)
+            val op = TextPaint(i.tp)
             op.style = Paint.Style.STROKE
-            op.strokeWidth = tp.textSize * st.outlineFrac
+            op.strokeWidth = i.tp.textSize * st.outlineFrac
             op.strokeJoin = Paint.Join.ROUND
             op.color = st.outlineColor
-            StaticLayout.Builder.obtain(text, 0, text.length, op, wrapW)
+            StaticLayout.Builder.obtain(text, 0, text.length, op, i.wrapW)
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .build()
                 .draw(c)
         }
-        layout.draw(c)
+        i.layout.draw(c)
         c.restore()
     }
 
-    fun drawLogo(c: Canvas, w: Int, h: Int, e: EditState) {
-        val lg = e.logo ?: return
-        if (lg.width <= 0) return
+    fun logoBounds(w: Int, h: Int, e: EditState): RectF? {
+        val lg = e.logo ?: return null
+        if (lg.width <= 0) return null
         val lw = e.logoSize * w
         val lh = lw * lg.height / lg.width
         val left = (e.logoCx * w - lw / 2).coerceIn(0f, maxOf(0f, w - lw))
         val top = (e.logoCy * h - lh / 2).coerceIn(0f, maxOf(0f, h - lh))
+        return RectF(left, top, left + lw, top + lh)
+    }
+
+    fun drawLogo(c: Canvas, w: Int, h: Int, e: EditState) {
+        val lg = e.logo ?: return
+        val r = logoBounds(w, h, e) ?: return
         val p = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         p.alpha = (e.logoAlpha * 255).toInt().coerceIn(0, 255)
-        c.drawBitmap(lg, null, RectF(left, top, left + lw, top + lh), p)
+        c.drawBitmap(lg, null, r, p)
     }
 
     fun render(w: Int, h: Int, text: String?, st: SubStyle, e: EditState): Bitmap {
@@ -138,13 +168,15 @@ class SubOverlay(
 class SubPreview(ctx: Context, private val style: SubStyle, private val edit: EditState) : View(ctx) {
     var frame: Bitmap? = null
         set(v) {
+            val old = field
             field = v
             dirty = true
-            requestLayout()
+            if (old == null || v == null || old.width * v.height != v.width * old.height) requestLayout()
             invalidate()
         }
     var sample = "စာတန်း နမူနာ"
     var onDrop: (() -> Unit)? = null
+    var onTargetChanged: (() -> Unit)? = null
 
     private var dirty = true
     private var base: Bitmap? = null
@@ -248,6 +280,31 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         )
     }
 
+    private fun hit(r: RectF?, x: Float, y: Float): Boolean {
+        if (r == null) return false
+        val m = 12f
+        return x >= r.left - m && x <= r.right + m && y >= r.top - m && y <= r.bottom + m
+    }
+
+    // Touching an item selects it, so it can be moved without pressing the target buttons first.
+    private fun pickTarget(x: Float, y: Float) {
+        if (edit.target == 3 || width <= 0) return
+        val logo = SubRender.logoBounds(width, height, edit)
+        val sub = SubRender.bounds(width, height, sample, style)
+        val blur = if (edit.blurOn) blurRect() else null
+        val hits = booleanArrayOf(hit(sub, x, y), hit(blur, x, y), hit(logo, x, y))
+        if (hits[edit.target]) return
+        val order = intArrayOf(2, 0, 1)
+        for (i in order) {
+            if (hits[i]) {
+                edit.target = i
+                onTargetChanged?.invoke()
+                invalidate()
+                return
+            }
+        }
+    }
+
     private fun applyScale(f: Float) {
         when (edit.target) {
             0 -> style.sizeFrac = (style.sizeFrac * f).coerceIn(0.02f, 0.1f)
@@ -296,6 +353,7 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
                 parent?.requestDisallowInterceptTouchEvent(true)
                 lastX = e.x
                 lastY = e.y
+                pickTarget(e.x, e.y)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (e.pointerCount == 1 && !scaleDet.isInProgress) {

@@ -8,7 +8,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaMetadataRetriever
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.view.View
 import android.view.WindowManager
@@ -74,6 +76,23 @@ class MainActivity : Activity() {
     private var vidW = 0
     private var vidH = 0
     private var transformer: Transformer? = null
+
+    // ---- preview playback (frames grabbed one by one) ----
+    private val frameWorker = Executors.newSingleThreadExecutor()
+    private val frameLock = Any()
+    private var retriever: MediaMetadataRetriever? = null
+    private var frameBusy = false
+    private var pendingMs = -1L
+    private var durMs = 0L
+    private var curMs = 0L
+    private var playing = false
+    private var playStartMs = 0L
+    private var playStartWall = 0L
+    private var srcSpans: List<Seg>? = null
+    private var sampleText = "စာတန်း နမူနာ"
+    private lateinit var seekBar: SeekBar
+    private lateinit var playBtn: Button
+    private lateinit var timeText: TextView
     private var videoUri: Uri? = null
     private var speed = 1.0
     private var voiceSpeed = 1.0
@@ -190,6 +209,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(preview)
         root.addView(targetRow)
+        root.addView(buildPlayRow())
         root.addView(status)
         val scroll = ScrollView(this)
         scroll.addView(layout)
@@ -254,6 +274,7 @@ class MainActivity : Activity() {
                 val js = JSONArray()
                 spans.forEach { js.put(JSONObject().put("s", it.start).put("e", it.end).put("t", it.text)) }
                 File(filesDir, "recap_spans.json").writeText(js.toString())
+                srcSpans = null
                 getSharedPreferences("recap", 0).edit().putFloat("speed", now.toFloat()).apply()
             } else {
                 File(filesDir, "recap.srt").delete()
@@ -507,6 +528,7 @@ class MainActivity : Activity() {
                 saveStyle()
                 syncers.forEach { it() }
             }
+            onTargetChanged = { paintTargets() }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { gravity = Gravity.CENTER_HORIZONTAL }
@@ -756,8 +778,68 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun loadVideoFrame(uri: Uri, first: String?) {
+    private fun buildPlayRow(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        playBtn = Button(this).apply {
+            text = "▶"
+            minWidth = 0
+            minimumWidth = 0
+            setOnClickListener { if (playing) stopPlay() else startPlay() }
+        }
+        seekBar = SeekBar(this).apply {
+            max = 1
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(b: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        stopPlay()
+                        requestFrame(p * 100L)
+                    }
+                }
+
+                override fun onStartTrackingTouch(b: SeekBar?) {}
+
+                override fun onStopTrackingTouch(b: SeekBar?) {}
+            })
+        }
+        timeText = TextView(this).apply { text = "0:00" }
+        row.addView(playBtn)
+        row.addView(seekBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(timeText)
+        return row
+    }
+
+    private fun fmtMs(ms: Long): String {
+        val s = ms / 1000
+        return String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+    }
+
+    private fun loadSrcSpans(): List<Seg> {
+        srcSpans?.let { return it }
+        val f = File(filesDir, "recap_spans.json")
+        val used = prefs.getFloat("speed", 1f).toDouble()
+        val list = try {
+            if (f.exists()) {
+                val arr = JSONArray(f.readText())
+                List(arr.length()) {
+                    val o = arr.getJSONObject(it)
+                    Seg(o.getDouble("s") * used, o.getDouble("e") * used, o.getString("t"))
+                }
+            } else emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        srcSpans = list
+        return list
+    }
+
+    private fun openRetriever(uri: Uri) {
         try {
+            synchronized(frameLock) { pendingMs = -1L }
+            retriever?.release()
+            retriever = null
             val r = MediaMetadataRetriever()
             r.setDataSource(this, uri)
             var w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
@@ -768,24 +850,105 @@ class MainActivity : Activity() {
                 w = h
                 h = x
             }
-            var f = r.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: r.getFrameAtTime(0)
-            r.release()
-            if (f != null && f.width > 720) {
-                f = Bitmap.createScaledBitmap(f, 720, f.height * 720 / f.width, true)
-            }
+            val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            vidW = w
+            vidH = h
+            retriever = r
             runOnUiThread {
-                vidW = w
-                vidH = h
+                durMs = dur
+                seekBar.max = maxOf(1, (dur / 100).toInt())
+                seekBar.progress = 0
                 edit.zoom = 1f
                 edit.panX = 0.5f
                 edit.panY = 0.5f
-                preview.frame = f
-                if (first != null) preview.sample = first
+                srcSpans = null
+                requestFrame(minOf(1000L, dur / 2))
             }
         } catch (e: Throwable) {
             runOnUiThread { status.text = "ဗီဒီယိုပုံ မဖတ်နိုင်ပါ: ${e.message}" }
         }
+    }
+
+    private fun requestFrame(ms: Long) {
+        synchronized(frameLock) {
+            if (frameBusy) {
+                pendingMs = ms
+                return
+            }
+            frameBusy = true
+        }
+        frameWorker.execute { grabLoop(ms) }
+    }
+
+    private fun grabLoop(first: Long) {
+        var next = first
+        while (true) {
+            val bmp = grabFrame(next)
+            val at = next
+            runOnUiThread { onFrame(bmp, at) }
+            synchronized(frameLock) {
+                if (pendingMs >= 0) {
+                    next = pendingMs
+                    pendingMs = -1L
+                } else {
+                    frameBusy = false
+                    return
+                }
+            }
+        }
+    }
+
+    private fun grabFrame(ms: Long): Bitmap? {
+        val r = retriever ?: return null
+        return try {
+            val us = ms * 1000
+            val tw = 640
+            val ar = if (vidW > 0) vidH.toFloat() / vidW else 0.5625f
+            val th = (tw * ar).toInt().coerceAtLeast(2)
+            if (Build.VERSION.SDK_INT >= 27) {
+                r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, tw, th)
+            } else {
+                val f = r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST)
+                if (f != null && f.width > tw) Bitmap.createScaledBitmap(f, tw, f.height * tw / f.width, true) else f
+            }
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    private fun onFrame(bmp: Bitmap?, at: Long) {
+        curMs = at
+        if (bmp != null) preview.frame = bmp
+        val t = at / 1000.0
+        val hit = loadSrcSpans().firstOrNull { t >= it.start && t < it.end }
+        preview.sample = hit?.text ?: if (playing) "" else sampleText
+        preview.invalidate()
+        timeText.text = fmtMs(at) + "/" + fmtMs(durMs)
+        if (playing) {
+            seekBar.progress = (at / 100).toInt()
+            val next = playStartMs + (SystemClock.elapsedRealtime() - playStartWall)
+            if (next >= durMs) stopPlay() else requestFrame(next)
+        }
+    }
+
+    private fun startPlay() {
+        if (retriever == null || durMs <= 0) {
+            status.text = "ဗီဒီယို အရင်ရွေးပါ"
+            return
+        }
+        playing = true
+        playBtn.text = "⏸"
+        playStartMs = if (curMs >= durMs - 500) 0L else curMs
+        playStartWall = SystemClock.elapsedRealtime()
+        requestFrame(playStartMs)
+    }
+
+    private fun stopPlay() {
+        if (!playing) return
+        playing = false
+        playBtn.text = "▶"
+        preview.sample = loadSrcSpans().firstOrNull { curMs / 1000.0 >= it.start && curMs / 1000.0 < it.end }?.text ?: sampleText
+        preview.invalidate()
     }
 
     private fun burnVideo() {
@@ -794,7 +957,6 @@ class MainActivity : Activity() {
             status.text = "ဗီဒီယို အရင်ရွေးပါ"
             return
         }
-        val spansFile = File(filesDir, "recap_spans.json")
         if (busy || !audioFile().exists()) {
             status.text = "ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ"
             return
@@ -804,12 +966,9 @@ class MainActivity : Activity() {
             return
         }
         stopPlayer()
+        stopPlay()
         val used = prefs.getFloat("speed", 1f).toDouble()
-        val arr = if (spansFile.exists()) JSONArray(spansFile.readText()) else JSONArray()
-        val src = List(arr.length()) {
-            val o = arr.getJSONObject(it)
-            Seg(o.getDouble("s") * used, o.getDouble("e") * used, o.getString("t"))
-        }
+        val src = loadSrcSpans()
         val ed = edit.copy()
         val overlay = SubOverlay(src, vidW, vidH, style.copy(), ed)
         val tmp = File(cacheDir, "burn.mp4")
@@ -915,7 +1074,10 @@ class MainActivity : Activity() {
         val raw = cleanInput()
         try {
             val arr = JSONArray(raw)
-            if (arr.length() > 0) preview.sample = arr.getJSONObject(0).getString("text")
+            if (arr.length() > 0) {
+                sampleText = arr.getJSONObject(0).getString("text")
+                preview.sample = sampleText
+            }
             preview.invalidate()
             val sb = StringBuilder("အပိုင်း ${arr.length()} ခု\n")
             for (i in 0 until minOf(arr.length(), 3)) {
@@ -1015,14 +1177,18 @@ class MainActivity : Activity() {
             videoInfo.text = "$name\n${size / 1024 / 1024} MB"
             vidW = 0
             vidH = 0
+            stopPlay()
             val firstText = segments()?.firstOrNull()?.text
-            worker.execute { loadVideoFrame(uri, firstText) }
+            if (firstText != null) sampleText = firstText
+            frameWorker.execute { openRetriever(uri) }
         }
     }
 
     override fun onDestroy() {
         player?.release()
         worker.execute { engine?.close() }
+        frameWorker.execute { retriever?.release() }
+        frameWorker.shutdown()
         worker.shutdown()
         super.onDestroy()
     }
