@@ -1,6 +1,7 @@
 package com.me.recap
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -9,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.media.MediaMetadataRetriever
 import android.os.Bundle
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
@@ -34,6 +36,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.google.common.collect.ImmutableList
 import org.json.JSONObject
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.media.MediaPlayer
 import android.net.Uri
@@ -46,6 +49,8 @@ import android.widget.SeekBar
 import android.widget.TextView
 import org.json.JSONArray
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -189,6 +194,10 @@ class MainActivity : Activity() {
 
         layout.addView(videoInfo)
         layout.addView(pickBtn)
+        layout.addView(Button(this).apply {
+            text = "ဗီဒီယို ဖယ်မယ်"
+            setOnClickListener { clearVideo() }
+        })
         layout.addView(input)
         layout.addView(parseBtn)
         layout.addView(modelBtn)
@@ -917,6 +926,7 @@ class MainActivity : Activity() {
     }
 
     private fun onFrame(bmp: Bitmap?, at: Long) {
+        if (videoUri == null) return
         curMs = at
         if (bmp != null) preview.frame = bmp
         val t = at / 1000.0
@@ -1001,8 +1011,7 @@ class MainActivity : Activity() {
                             out.delete()
                             VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp), audioFile(), out, used)
                             tmp.delete()
-                            runOnUiThread { askSaveVideo() }
-                            "စာတန်းပါ ဗီဒီယို ပြီးပါပြီ ✅ ${out.length() / 1024 / 1024} MB\nသိမ်းမယ့်နေရာ ရွေးပါ"
+                            finishExport(out, "ပြင်ဆင်ပြီး ဗီဒီယို ပြီးပါပြီ ✅")
                         }
                     }
 
@@ -1056,9 +1065,67 @@ class MainActivity : Activity() {
             out.delete()
             val used = getSharedPreferences("recap", 0).getFloat("speed", 1f).toDouble()
             VideoMerger.merge(this, uri, audioFile(), out, used)
-            runOnUiThread { askSaveVideo() }
-            "ပေါင်းပြီးပါပြီ ✅ ${out.length() / 1024 / 1024} MB\nသိမ်းမယ့်နေရာ ရွေးပါ"
+            finishExport(out, "ပေါင်းပြီးပါပြီ ✅")
         }
+    }
+
+    private fun saveToGallery(src: File): String {
+        val name = "recap_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Recap")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("Gallery ထဲ မဖန်တီးနိုင်ပါ")
+        contentResolver.openOutputStream(uri)!!.use { o -> src.inputStream().use { it.copyTo(o) } }
+        val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+        contentResolver.update(uri, done, null, null)
+        src.delete()
+        return "Gallery ထဲ သိမ်းပြီးပါပြီ ✅\nMovies/Recap/$name"
+    }
+
+    // Runs on the worker thread. Android 10+: save to Gallery automatically; older: ask for a place.
+    private fun finishExport(out: File, label: String): String {
+        val mb = out.length() / 1024 / 1024
+        if (Build.VERSION.SDK_INT >= 29) {
+            return try {
+                "$label $mb MB\n" + saveToGallery(out)
+            } catch (e: Throwable) {
+                runOnUiThread { askSaveVideo() }
+                "$label $mb MB\nGallery ထဲ မသိမ်းနိုင်လို့ နေရာ ရွေးပါ (${e.message})"
+            }
+        }
+        runOnUiThread { askSaveVideo() }
+        return "$label $mb MB\nသိမ်းမယ့်နေရာ ရွေးပါ"
+    }
+
+    private fun clearVideo() {
+        if (busy) {
+            status.text = "အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ"
+            return
+        }
+        stopPlay()
+        videoUri = null
+        vidW = 0
+        vidH = 0
+        durMs = 0
+        curMs = 0
+        synchronized(frameLock) { pendingMs = -1L }
+        frameWorker.execute {
+            retriever?.release()
+            retriever = null
+        }
+        preview.frame = null
+        preview.invalidate()
+        seekBar.max = 1
+        seekBar.progress = 0
+        timeText.text = "0:00"
+        videoInfo.text = "ဗီဒီယို မရွေးရသေးပါ"
+        File(filesDir, "recap.mp4").delete()
+        File(cacheDir, "burn.mp4").delete()
+        status.text = "ဗီဒီယို ဖယ်ပြီးပါပြီ ✅ (ဖုန်းထဲက မူရင်းဖိုင်ကို မဖျက်ပါဘူး)"
     }
 
     private fun askSaveVideo() {
