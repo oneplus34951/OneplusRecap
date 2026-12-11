@@ -16,6 +16,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.os.SystemClock
 import android.view.View
 import androidx.media3.effect.BitmapOverlay
 
@@ -180,12 +181,63 @@ object SubRender {
         }
     }
 
-    fun render(w: Int, h: Int, text: String?, st: SubStyle, e: EditState): Bitmap {
-        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(b)
+    private fun wmMeasure(w: Int, h: Int, e: EditState, t: Double, animate: Boolean, tf: Typeface?): Info? {
+        val text = e.wmText
+        if (text.isBlank()) return null
+        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        tp.textSize = e.wmSize * w
+        tp.typeface = tf ?: Typeface.DEFAULT
+        tp.color = e.wmColor
+        val wrapW = (w * 0.9f).toInt().coerceAtLeast(10)
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, tp, wrapW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .build()
+        var bw = 0f
+        for (i in 0 until layout.lineCount) bw = maxOf(bw, layout.getLineWidth(i))
+        val pad = tp.textSize * 0.15f
+        val rw = bw + 2 * pad
+        val rh = layout.height + 2 * pad
+        val pos = if (animate) WmAnim.pos(e, t, rw / w / 2, rh / h / 2) else floatArrayOf(e.wmX, e.wmY)
+        val left = (pos[0] * w - rw / 2).coerceIn(0f, maxOf(0f, w - rw))
+        val top = (pos[1] * h - rh / 2).coerceIn(0f, maxOf(0f, h - rh))
+        return Info(layout, tp, wrapW, pad, rw, rh, left, top)
+    }
+
+    fun wmBounds(w: Int, h: Int, e: EditState, tf: Typeface?): RectF? {
+        val i = wmMeasure(w, h, e, 0.0, false, tf) ?: return null
+        return RectF(i.left, i.top, i.left + i.rw, i.top + i.rh)
+    }
+
+    fun drawWatermark(c: Canvas, w: Int, h: Int, e: EditState, t: Double, animate: Boolean, tf: Typeface?) {
+        val i = wmMeasure(w, h, e, t, animate, tf) ?: return
+        val alpha = (e.wmAlpha * 255).toInt().coerceIn(0, 255)
+        c.save()
+        c.translate(i.left + i.rw / 2 - i.wrapW / 2f, i.top + i.pad)
+        val op = TextPaint(i.tp)
+        op.style = Paint.Style.STROKE
+        op.strokeWidth = i.tp.textSize * 0.12f
+        op.strokeJoin = Paint.Join.ROUND
+        op.color = Color.BLACK
+        op.alpha = alpha
+        StaticLayout.Builder.obtain(e.wmText, 0, e.wmText.length, op, i.wrapW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .build()
+            .draw(c)
+        i.tp.alpha = alpha
+        i.layout.draw(c)
+        c.restore()
+    }
+
+    fun drawAll(c: Canvas, w: Int, h: Int, text: String?, st: SubStyle, e: EditState, t: Double, animate: Boolean) {
         drawBorder(c, w, h, e)
         drawLogo(c, w, h, e)
+        drawWatermark(c, w, h, e, t, animate, st.typeface)
         if (text != null) drawOn(c, w, h, text, st)
+    }
+
+    fun render(w: Int, h: Int, text: String?, st: SubStyle, e: EditState): Bitmap {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        drawAll(Canvas(b), w, h, text, st, e, 0.0, false)
         return b
     }
 }
@@ -196,13 +248,21 @@ class SubOverlay(
     private val w: Int,
     private val h: Int,
     private val style: SubStyle,
-    private val edit: EditState
+    private val edit: EditState,
+    private val timeScale: Double
 ) : BitmapOverlay() {
+    private val animated = edit.wmText.isNotBlank() && edit.wmMode != 0
     private val gap: Bitmap =
-        if (edit.logo != null || edit.borderStyle != 0) SubRender.render(w, h, null, style, edit)
-        else Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        if (edit.logo != null || edit.borderStyle != 0 || edit.wmText.isNotBlank()) {
+            SubRender.render(w, h, null, style, edit)
+        } else {
+            Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        }
     private var curIdx = -2
     private var cur: Bitmap = gap
+    private val ping = arrayOfNulls<Bitmap>(2)
+    private var pingIdx = 0
+    private var lastT = -1L
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         val t = presentationTimeUs / 1_000_000.0
@@ -213,11 +273,21 @@ class SubOverlay(
                 break
             }
         }
-        if (idx != curIdx) {
-            curIdx = idx
-            cur = if (idx < 0) gap else SubRender.render(w, h, spans[idx].text, style, edit)
+        if (!animated) {
+            if (idx != curIdx) {
+                curIdx = idx
+                cur = if (idx < 0) gap else SubRender.render(w, h, spans[idx].text, style, edit)
+            }
+            return cur
         }
-        return cur
+        if (presentationTimeUs == lastT) return cur
+        lastT = presentationTimeUs
+        val bmp = ping[pingIdx] ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { ping[pingIdx] = it }
+        pingIdx = 1 - pingIdx
+        bmp.eraseColor(Color.TRANSPARENT)
+        SubRender.drawAll(Canvas(bmp), w, h, if (idx < 0) null else spans[idx].text, style, edit, t * timeScale, true)
+        cur = bmp
+        return bmp
     }
 }
 
@@ -237,6 +307,8 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
     private var dirty = true
     private var base: Bitmap? = null
     private var blurred: Bitmap? = null
+    private var dragging = false
+    private val t0 = SystemClock.uptimeMillis()
     private var lastX = 0f
     private var lastY = 0f
     private val bgPaint = Paint().apply { color = Color.DKGRAY }
@@ -367,6 +439,11 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         }
         drawBorderCached(canvas)
         SubRender.drawLogo(canvas, width, height, edit)
+        val animated = edit.wmText.isNotBlank() && edit.wmMode != 0 && !dragging
+        SubRender.drawWatermark(
+            canvas, width, height, edit, (SystemClock.uptimeMillis() - t0) / 1000.0, animated, style.typeface
+        )
+        if (animated) postInvalidateOnAnimation()
         SubRender.drawOn(canvas, width, height, sample, style)
     }
 
@@ -393,9 +470,10 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         val logo = SubRender.logoBounds(width, height, edit)
         val sub = SubRender.bounds(width, height, sample, style)
         val blur = if (edit.blurOn) blurRect() else null
-        val hits = booleanArrayOf(hit(sub, x, y), hit(blur, x, y), hit(logo, x, y))
+        val wm = SubRender.wmBounds(width, height, edit, style.typeface)
+        val hits = booleanArrayOf(hit(sub, x, y), hit(blur, x, y), hit(logo, x, y), false, hit(wm, x, y))
         if (hits[edit.target]) return
-        val order = intArrayOf(2, 0, 1)
+        val order = intArrayOf(4, 2, 0, 1)
         for (i in order) {
             if (hits[i]) {
                 edit.target = i
@@ -414,6 +492,7 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
                 edit.blurH = (edit.blurH * f).coerceIn(0.03f, 1f)
             }
             2 -> edit.logoSize = (edit.logoSize * f).coerceIn(0.04f, 0.6f)
+            4 -> edit.wmSize = (edit.wmSize * f).coerceIn(0.015f, 0.12f)
             else -> {
                 edit.zoom = (edit.zoom * f).coerceIn(1f, 4f)
                 edit.clampPan()
@@ -437,6 +516,10 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
                 edit.logoCx = (edit.logoCx + dx).coerceIn(0f, 1f)
                 edit.logoCy = (edit.logoCy + dy).coerceIn(0f, 1f)
             }
+            4 -> {
+                edit.wmX = (edit.wmX + dx).coerceIn(0f, 1f)
+                edit.wmY = (edit.wmY + dy).coerceIn(0f, 1f)
+            }
             else -> {
                 edit.panX -= dx / edit.zoom
                 edit.panY -= dy / edit.zoom
@@ -455,6 +538,7 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
                 lastX = e.x
                 lastY = e.y
                 pickTarget(e.x, e.y)
+                dragging = edit.target == 4
             }
             MotionEvent.ACTION_MOVE -> {
                 if (e.pointerCount == 1 && !scaleDet.isInProgress) {
@@ -470,6 +554,8 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 parent?.requestDisallowInterceptTouchEvent(false)
+                dragging = false
+                invalidate()
                 onDrop?.invoke()
             }
         }

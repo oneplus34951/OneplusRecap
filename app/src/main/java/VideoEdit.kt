@@ -2,6 +2,7 @@ package com.me.recap
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.opengl.GLES20
 import androidx.media3.common.VideoFrameProcessingException
@@ -36,6 +37,14 @@ class EditState {
     var fitMode = 0
     var borderStyle = 0
     var borderSize = 1
+    var wmText = ""
+    var wmColor = Color.WHITE
+    var wmSize = 0.04f
+    var wmAlpha = 0.8f
+    var wmX = 0.8f
+    var wmY = 0.06f
+    var wmMode = 0
+    var wmPeriod = 14f
 
     fun outAspect(srcAr: Float): Float = if (ratio == 0) srcAr else RATIOS[ratio]
 
@@ -83,27 +92,86 @@ class EditState {
         e.logo = logo; e.logoCx = logoCx; e.logoCy = logoCy; e.logoSize = logoSize; e.logoAlpha = logoAlpha
         e.target = target
         e.ratio = ratio; e.fitMode = fitMode; e.borderStyle = borderStyle; e.borderSize = borderSize
+        e.wmText = wmText; e.wmColor = wmColor; e.wmSize = wmSize; e.wmAlpha = wmAlpha
+        e.wmX = wmX; e.wmY = wmY; e.wmMode = wmMode; e.wmPeriod = wmPeriod
         return e
     }
 
     companion object {
-        val RATIO_NAMES = listOf("မူရင်း", "16:9", "9:16", "1:1", "4:3", "4:5", "2.35:1", "3:4")
+        var en = false
         val RATIOS = floatArrayOf(0f, 16f / 9f, 9f / 16f, 1f, 4f / 3f, 4f / 5f, 2.35f, 3f / 4f)
-        val FIT_NAMES = listOf(
-            "ဘောင်ထဲ ထည့်မယ် (နောက်ခံ အနက်)",
-            "ဘောင်ထဲ ထည့်မယ် (နောက်ခံ Blur)",
-            "ဘောင်ပြည့် ဖြည့်မယ် (အစွန်း ဖြတ်မယ်)"
-        )
-        val BORDER_NAMES = listOf(
-            "မရှိ", "White (ဖြူ)", "Red (အနီ)", "Blue (အပြာ)", "Yellow (အဝါ)", "Purple (ခရမ်း)",
-            "Green (အစိမ်း)", "Gray (ခဲရောင်)", "Emerald (မြ)", "Pink (ပန်းရောင်)", "Rainbow (သက်တန့်)",
-            "Neon Pink", "Neon Cyan", "Neon Green", "Neon Purple", "Neon Yellow"
-        )
+        val RATIO_NAMES: List<String>
+            get() = listOf(if (en) "Original" else "မူရင်း", "16:9", "9:16", "1:1", "4:3", "4:5", "2.35:1", "3:4")
+        val FIT_NAMES: List<String>
+            get() = if (en) listOf(
+                "Fit inside frame (black background)",
+                "Fit inside frame (blurred background)",
+                "Fill the frame (crop the edges)"
+            ) else listOf(
+                "ဘောင်ထဲ ထည့်မယ် (နောက်ခံ အနက်)",
+                "ဘောင်ထဲ ထည့်မယ် (နောက်ခံ Blur)",
+                "ဘောင်ပြည့် ဖြည့်မယ် (အစွန်း ဖြတ်မယ်)"
+            )
+        val BORDER_NAMES: List<String>
+            get() = if (en) listOf(
+                "None", "White", "Red", "Blue", "Yellow", "Purple", "Green", "Gray", "Emerald", "Pink",
+                "Rainbow", "Neon Pink", "Neon Cyan", "Neon Green", "Neon Purple", "Neon Yellow"
+            ) else listOf(
+                "မရှိ", "White (ဖြူ)", "Red (အနီ)", "Blue (အပြာ)", "Yellow (အဝါ)", "Purple (ခရမ်း)",
+                "Green (အစိမ်း)", "Gray (ခဲရောင်)", "Emerald (မြ)", "Pink (ပန်းရောင်)", "Rainbow (သက်တန့်)",
+                "Neon Pink", "Neon Cyan", "Neon Green", "Neon Purple", "Neon Yellow"
+            )
+        val WM_MODE_NAMES: List<String>
+            get() = if (en) listOf(
+                "Static (move by hand)", "Orbit around the four corners",
+                "Vertical up/down (auto)", "Horizontal left/right (auto)"
+            ) else listOf(
+                "နေရာတည်ငြိမ် (လက်နဲ့ ရွှေ့မယ်)", "ထောင့်လေးထောင့် လှည့်ပတ်မယ်",
+                "အပေါ်/အောက် အလိုအလျောက်", "ဘယ်/ညာ အလိုအလျောက်"
+            )
+    }
+}
+
+object WmAnim {
+    private fun tri(x: Double): Float {
+        val f = (x % 1.0).toFloat()
+        return if (f < 0.5f) f * 2f else (1f - f) * 2f
+    }
+
+    // returns the watermark centre (x, y) as fractions of the frame
+    fun pos(e: EditState, t: Double, hw: Float, hh: Float): FloatArray {
+        val minX = (hw + 0.01f).coerceAtMost(0.5f)
+        val maxX = 1f - minX
+        val minY = (hh + 0.01f).coerceAtMost(0.5f)
+        val maxY = 1f - minY
+        val period = e.wmPeriod.toDouble().coerceAtLeast(2.0)
+        return when (e.wmMode) {
+            1 -> {
+                val w = maxX - minX
+                val h = maxY - minY
+                var d = ((t / period) % 1.0).toFloat() * 2f * (w + h)
+                if (d < w) {
+                    floatArrayOf(minX + d, minY)
+                } else {
+                    d -= w
+                    if (d < h) {
+                        floatArrayOf(maxX, minY + d)
+                    } else {
+                        d -= h
+                        if (d < w) floatArrayOf(maxX - d, maxY) else floatArrayOf(minX, maxY - (d - w))
+                    }
+                }
+            }
+            2 -> floatArrayOf(e.wmX.coerceIn(minX, maxX), minY + tri(t / period) * (maxY - minY))
+            3 -> floatArrayOf(minX + tri(t / period) * (maxX - minX), e.wmY.coerceIn(minY, maxY))
+            else -> floatArrayOf(e.wmX, e.wmY)
+        }
     }
 }
 
 object Filters {
-    val names = listOf("မရှိ", "Vivid", "Cold", "Warm", "Mono", "Low Saturation")
+    val names: List<String>
+        get() = listOf(if (EditState.en) "None" else "မရှိ", "Vivid", "Cold", "Warm", "Mono", "Low Saturation")
     private val LUM = floatArrayOf(0.2126f, 0.7152f, 0.0722f)
 
     private fun sat(s: Float): Array<FloatArray> =

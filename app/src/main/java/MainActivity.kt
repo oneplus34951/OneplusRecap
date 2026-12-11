@@ -14,6 +14,8 @@ import android.os.Environment
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.view.WindowManager
 import android.graphics.BitmapFactory
@@ -95,7 +97,11 @@ class MainActivity : Activity() {
     private var playStartMs = 0L
     private var playStartWall = 0L
     private var srcSpans: List<Seg>? = null
-    private var sampleText = "စာတန်း နမူနာ"
+    private var sampleText = "@@S@@"
+    private var isEn = false
+    private val sectionViews = arrayOfNulls<View>(5)
+    private lateinit var scroll: ScrollView
+    private fun t(my: String, en: String): String = if (isEn) en else my
     private lateinit var seekBar: SeekBar
     private lateinit var playBtn: Button
     private lateinit var timeText: TextView
@@ -105,6 +111,29 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isEn = prefs.getString("lang", "my") == "en"
+        EditState.en = isEn
+        loadStyle()
+        buildUi(true)
+    }
+
+    private fun setLang(en: Boolean) {
+        isEn = en
+        EditState.en = en
+        prefs.edit().putString("lang", if (en) "en" else "my").apply()
+        buildUi(false)
+    }
+
+    private fun buildUi(first: Boolean) {
+        val prevInput = if (::input.isInitialized) input.text.toString() else ""
+        val prevVideoInfo = if (::videoInfo.isInitialized) videoInfo.text.toString() else null
+        val prevStatus = if (::status.isInitialized) status.text.toString() else null
+        val prevFrame = if (::preview.isInitialized) preview.frame else null
+        targetBtns.clear()
+        syncers.clear()
+        if (sampleText == "@@S@@" || sampleText == t("စာတန်း နမူနာ", "Sample subtitle") || sampleText == "Sample subtitle") {
+            sampleText = t(t("စာတန်း နမူနာ", "Sample subtitle"), "Sample subtitle")
+        }
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -112,37 +141,37 @@ class MainActivity : Activity() {
         }
 
         videoInfo = TextView(this).apply {
-            text = "ဗီဒီယို မရွေးရသေးပါ"
+            text = t("ဗီဒီယို မရွေးရသေးပါ", "No video selected")
             textSize = 16f
         }
         val pickBtn = Button(this).apply {
-            text = "ဗီဒီယိုရွေးမယ်"
+            text = t("ဗီဒီယိုရွေးမယ်", "Choose video")
             setOnClickListener { pickVideo() }
         }
         input = EditText(this).apply {
-            hint = "Gemini ပေးတဲ့ JSON ကို ဒီမှာ paste လုပ်ပါ"
+            hint = t("Gemini ပေးတဲ့ JSON ကို ဒီမှာ paste လုပ်ပါ", "Paste the Gemini JSON here")
             minLines = 6
             gravity = Gravity.TOP
         }
         val parseBtn = Button(this).apply {
-            text = "JSON စစ်မယ်"
+            text = t("JSON စစ်မယ်", "Check JSON")
             setOnClickListener { parseJson() }
         }
         val modelBtn = Button(this).apply {
-            text = "Model zip ရွေးမယ်"
+            text = t("Model zip ရွေးမယ်", "Choose model zip")
             setOnClickListener { pickModel() }
         }
         val speedLabel = TextView(this).apply {
-            text = "မြန်နှုန်း 1.0x"
+            text = t(t("မြန်နှုန်း ${Math.round(speed * 10) / 10.0}x", "Speed ${Math.round(speed * 10) / 10.0}x"), "Speed ${Math.round(speed * 10) / 10.0}x")
             textSize = 16f
         }
         val speedBar = SeekBar(this).apply {
             max = 20
-            progress = 0
+            progress = Math.round((speed - 1.0) / 0.1).toInt().coerceIn(0, 20)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
                     speed = 1.0 + p * 0.1
-                    speedLabel.text = "မြန်နှုန်း ${Math.round(speed * 10) / 10.0}x"
+                    speedLabel.text = t("မြန်နှုန်း ${Math.round(speed * 10) / 10.0}x", "Speed ${Math.round(speed * 10) / 10.0}x")
                 }
 
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
@@ -151,16 +180,16 @@ class MainActivity : Activity() {
             })
         }
         val voiceLabel = TextView(this).apply {
-            text = "အသံမြန်နှုန်း 1.0x"
+            text = t(t("အသံမြန်နှုန်း ${Math.round(voiceSpeed * 10) / 10.0}x", "Voice speed ${Math.round(voiceSpeed * 10) / 10.0}x"), "Voice speed ${Math.round(voiceSpeed * 10) / 10.0}x")
             textSize = 16f
         }
         val voiceBar = SeekBar(this).apply {
             max = 10
-            progress = 0
+            progress = Math.round((voiceSpeed - 1.0) / 0.1).toInt().coerceIn(0, 10)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
                     voiceSpeed = 1.0 + p * 0.1
-                    voiceLabel.text = "အသံမြန်နှုန်း ${Math.round(voiceSpeed * 10) / 10.0}x"
+                    voiceLabel.text = t("အသံမြန်နှုန်း ${Math.round(voiceSpeed * 10) / 10.0}x", "Voice speed ${Math.round(voiceSpeed * 10) / 10.0}x")
                 }
 
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
@@ -169,19 +198,19 @@ class MainActivity : Activity() {
             })
         }
         val speakBtn = Button(this).apply {
-            text = "ကိုယ့်အသံနဲ့ ဖတ်မယ်"
+            text = t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
             setOnClickListener { speak() }
         }
         val srtBtn = Button(this).apply {
-            text = "SRT သိမ်းမယ်"
+            text = t("SRT သိမ်းမယ်", "Save SRT")
             setOnClickListener { saveSrt() }
         }
         val clearJsonBtn = Button(this).apply {
-            text = "JSON ဖျက်မယ်"
+            text = t("JSON ဖျက်မယ်", "Clear JSON")
             setOnClickListener { clearJson() }
         }
         val srtAddBtn = Button(this).apply {
-            text = "SRT ထည့်မယ်"
+            text = t("SRT ထည့်မယ်", "Add SRT")
             setOnClickListener {
                 val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -191,30 +220,30 @@ class MainActivity : Activity() {
             }
         }
         val srtDelBtn = Button(this).apply {
-            text = "SRT ဖျက်မယ်"
+            text = t("SRT ဖျက်မယ်", "Delete SRT")
             setOnClickListener { deleteSrt() }
         }
         val listenBtn = Button(this).apply {
-            text = "နားထောင်မယ် / ရပ်မယ်"
+            text = t("နားထောင်မယ် / ရပ်မယ်", "Listen / Stop")
             setOnClickListener { togglePlay() }
         }
         val saveBtn = Button(this).apply {
-            text = "အသံဖိုင် သိမ်းမယ်"
+            text = t("အသံဖိုင် သိမ်းမယ်", "Save audio file")
             setOnClickListener { saveAudio() }
         }
         val mergeBtn = Button(this).apply {
-            text = "ဗီဒီယိုနဲ့ ပေါင်းမယ် (စာတန်း၊ blur၊ logo၊ border) အကုန်ပါ"
+            text = t("ဗီဒီယိုနဲ့ ပေါင်းမယ် (စာတန်း၊ blur၊ logo၊ border) အကုန်ပါ", "Merge with video (subtitles, blur, logo, border, everything)")
             setOnClickListener { burnVideo() }
         }
         status = TextView(this).apply {
-            text = "Model စစ်နေသည်..."
+            text = t("Model စစ်နေသည်...", "Checking model...")
             textSize = 15f
         }
 
         layout.addView(videoInfo)
         layout.addView(pickBtn)
         layout.addView(Button(this).apply {
-            text = "ဗီဒီယို ဖယ်မယ်"
+            text = t("ဗီဒီယို ဖယ်မယ်", "Remove video")
             setOnClickListener { clearVideo() }
         })
         layout.addView(input)
@@ -229,25 +258,59 @@ class MainActivity : Activity() {
         layout.addView(saveBtn)
         layout.addView(rowOf(srtAddBtn, srtBtn, srtDelBtn))
         layout.addView(mergeBtn)
-        loadStyle()
         createPreview()
         buildSubtitleUi(layout)
 
         status.maxLines = 4
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(12, 4, 12, 0)
+        }
+        topRow.addView(
+            TextView(this).apply {
+                text = "Recap App"
+                textSize = 14f
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        listOf("မြန်မာ" to false, "English" to true).forEach { (name, en) ->
+            topRow.addView(Button(this).apply {
+                text = name
+                textSize = 11f
+                minHeight = 0
+                minimumHeight = 0
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(24, 4, 24, 4)
+                setBackgroundColor(if (isEn == en) Color.parseColor("#FF9800") else Color.LTGRAY)
+                setOnClickListener { if (isEn != en) setLang(en) }
+            })
+        }
+        root.addView(topRow)
         root.addView(preview)
         root.addView(targetRow)
         root.addView(buildPlayRow())
         root.addView(status)
-        val scroll = ScrollView(this)
+        scroll = ScrollView(this)
         scroll.addView(layout)
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
 
-        if (TtsEngine.isInstalled(modelDir())) {
-            status.text = "Model ရှိပြီးသားပါ ✅"
+        input.setText(prevInput)
+        if (prevVideoInfo != null && videoUri != null) videoInfo.text = prevVideoInfo
+        prevFrame?.let { preview.frame = it }
+        seekBar.max = maxOf(1, (durMs / 100).toInt())
+        seekBar.progress = (curMs / 100).toInt().coerceIn(0, seekBar.max)
+        timeText.text = fmtMs(curMs) + "/" + fmtMs(durMs)
+        playBtn.text = if (playing) "⏸" else "▶"
+        if (!first && prevStatus != null) {
+            status.text = prevStatus
+        } else if (TtsEngine.isInstalled(modelDir())) {
+            status.text = t("Model ရှိပြီးသားပါ ✅", "Model is ready ✅")
         } else {
-            status.text = "tts_onnx.zip ကို အရင်ရွေးပါ"
+            status.text = t("tts_onnx.zip ကို အရင်ရွေးပါ", "Choose tts_onnx.zip first")
         }
     }
 
@@ -263,7 +326,8 @@ class MainActivity : Activity() {
             val result = try {
                 job()
             } catch (e: Throwable) {
-                "မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}"
+                t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌
+${e.javaClass.simpleName}: ${e.message}")
             }
             runOnUiThread {
                 busy = false
@@ -282,7 +346,7 @@ class MainActivity : Activity() {
 
     private fun speak() {
         if (!TtsEngine.isInstalled(modelDir())) {
-            status.text = "tts_onnx.zip ကို အရင်ရွေးပါ"
+            status.text = t("tts_onnx.zip ကို အရင်ရွေးပါ", "Choose tts_onnx.zip first")
             return
         }
         stopPlayer()
@@ -290,11 +354,11 @@ class MainActivity : Activity() {
         val now = speed
         val voice = voiceSpeed
         val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
-        runJob("အသံထုတ်နေသည်...") {
+        runJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
             val e = engine ?: TtsEngine(modelDir()).also { engine = it }
             val began = System.currentTimeMillis()
             val progress = { i: Int, n: Int ->
-                runOnUiThread { status.text = "အသံထုတ်နေသည်... $i/$n" }
+                runOnUiThread { status.text = t("အသံထုတ်နေသည်... $i/$n", "Generating voice... $i/$n") }
             }
             if (segs != null) {
                 val spans = e.synthesizeTimeline(segs, audioFile(), voice, progress)
@@ -310,7 +374,7 @@ class MainActivity : Activity() {
                 e.synthesize(text, audioFile(), voice, progress)
                 getSharedPreferences("recap", 0).edit().putFloat("speed", 1f).apply()
             }
-            "ပြီးပါပြီ ✅ (${(System.currentTimeMillis() - began) / 1000} စက္ကန့်)"
+            t("ပြီးပါပြီ ✅ (${(System.currentTimeMillis() - began) / 1000} စက္ကန့်)", "Done ✅ (${(System.currentTimeMillis() - began) / 1000} s)")
         }
     }
 
@@ -346,11 +410,11 @@ class MainActivity : Activity() {
     private fun togglePlay() {
         if (player?.isPlaying == true) {
             stopPlayer()
-            status.text = "ရပ်လိုက်ပါပြီ"
+            status.text = t("ရပ်လိုက်ပါပြီ", "Stopped")
             return
         }
         if (busy || !audioFile().exists()) {
-            status.text = "အသံ အရင်ထုတ်ပါ"
+            status.text = t("အသံ အရင်ထုတ်ပါ", "Generate the voice first")
             return
         }
         play()
@@ -368,7 +432,7 @@ class MainActivity : Activity() {
 
     private fun saveAudio() {
         if (busy || !audioFile().exists()) {
-            status.text = "အသံ အရင်ထုတ်ပါ"
+            status.text = t("အသံ အရင်ထုတ်ပါ", "Generate the voice first")
             return
         }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -396,7 +460,7 @@ class MainActivity : Activity() {
 
     private fun saveSrt() {
         if (busy || !File(filesDir, "recap.srt").exists()) {
-            status.text = "JSON နဲ့ အသံ အရင်ထုတ်ပါ"
+            status.text = t("JSON နဲ့ အသံ အရင်ထုတ်ပါ", "Add JSON and generate the voice first")
             return
         }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -428,6 +492,14 @@ class MainActivity : Activity() {
         edit.fitMode = p.getInt("e_fit", 0)
         edit.borderStyle = p.getInt("e_border", 0)
         edit.borderSize = p.getInt("e_bsize", 1)
+        edit.wmText = p.getString("e_wm_text", "") ?: ""
+        edit.wmColor = p.getInt("e_wm_color", Color.WHITE)
+        edit.wmSize = p.getFloat("e_wm_size", 0.04f)
+        edit.wmAlpha = p.getFloat("e_wm_alpha", 0.8f)
+        edit.wmX = p.getFloat("e_wm_x", 0.8f)
+        edit.wmY = p.getFloat("e_wm_y", 0.06f)
+        edit.wmMode = p.getInt("e_wm_mode", 0)
+        edit.wmPeriod = p.getFloat("e_wm_period", 14f)
         edit.flip = p.getBoolean("e_flip", false)
         edit.filter = p.getInt("e_filter", 0)
         edit.blurOn = p.getBoolean("e_blur_on", false)
@@ -459,6 +531,14 @@ class MainActivity : Activity() {
             .putInt("e_fit", edit.fitMode)
             .putInt("e_border", edit.borderStyle)
             .putInt("e_bsize", edit.borderSize)
+            .putString("e_wm_text", edit.wmText)
+            .putInt("e_wm_color", edit.wmColor)
+            .putFloat("e_wm_size", edit.wmSize)
+            .putFloat("e_wm_alpha", edit.wmAlpha)
+            .putFloat("e_wm_x", edit.wmX)
+            .putFloat("e_wm_y", edit.wmY)
+            .putInt("e_wm_mode", edit.wmMode)
+            .putFloat("e_wm_period", edit.wmPeriod)
             .putBoolean("e_flip", edit.flip)
             .putInt("e_filter", edit.filter)
             .putBoolean("e_blur_on", edit.blurOn)
@@ -487,7 +567,7 @@ class MainActivity : Activity() {
 
     private fun refreshFonts(select: String) {
         fontNames = (fontsDir().listFiles()?.map { it.name } ?: emptyList()).sorted()
-        val items = listOf("ဖုန်းရဲ့ ပုံမှန်ဖောင့်") + fontNames
+        val items = listOf(t("ဖုန်းရဲ့ ပုံမှန်ဖောင့်", "Phone default font")) + fontNames
         fontSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
         val idx = fontNames.indexOf(select)
         fontSpinner.setSelection(if (idx >= 0) idx + 1 else 0)
@@ -495,7 +575,7 @@ class MainActivity : Activity() {
 
     private fun addFont(uri: Uri) {
         if (fontNames.size >= 10) {
-            status.text = "ဖောင့် ၁၀ ခု ပြည့်နေပါပြီ။ တစ်ခု အရင်ဖျက်ပါ"
+            status.text = t("ဖောင့် ၁၀ ခု ပြည့်နေပါပြီ။ တစ်ခု အရင်ဖျက်ပါ", "10 fonts already added. Delete one first")
             return
         }
         var name = "font.ttf"
@@ -515,10 +595,10 @@ class MainActivity : Activity() {
             style.typeface = loadFont(name)
             refreshFonts(name)
             preview.invalidate()
-            status.text = "ဖောင့် ထည့်ပြီးပါပြီ ✅ $name"
+            status.text = t("ဖောင့် ထည့်ပြီးပါပြီ ✅ $name", "Font added ✅ $name")
         } catch (e: Throwable) {
             File(fontsDir(), name).delete()
-            status.text = "ဒီဖိုင်ကို ဖောင့်အဖြစ် မဖတ်နိုင်ပါ ❌ (.ttf / .otf ကိုပဲ ရွေးပါ)"
+            status.text = t("ဒီဖိုင်ကို ဖောင့်အဖြစ် မဖတ်နိုင်ပါ ❌ (.ttf / .otf ကိုပဲ ရွေးပါ)", "Can't read this file as a font ❌ (choose .ttf / .otf)")
         }
     }
 
@@ -569,7 +649,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
-        val names = listOf("စာတန်း", "Blur", "Logo", "ဗီဒီယို Zoom")
+        val names = listOf(t("စာတန်း", "Subtitle"), "Blur", "Logo", t("ဗီဒီယို Zoom", "Video Zoom"), "Watermark")
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         names.forEachIndexed { i, n ->
             val b = Button(this).apply {
@@ -581,6 +661,7 @@ class MainActivity : Activity() {
                     edit.target = i
                     paintTargets()
                     preview.invalidate()
+                    scrollToSection(i)
                 }
             }
             targetBtns.add(b)
@@ -588,6 +669,11 @@ class MainActivity : Activity() {
         }
         targetRow = row
         paintTargets()
+    }
+
+    private fun scrollToSection(i: Int) {
+        val v = sectionViews[i] ?: return
+        scroll.post { scroll.smoothScrollTo(0, maxOf(0, v.top - 8)) }
     }
 
     private fun paintTargets() {
@@ -629,24 +715,26 @@ class MainActivity : Activity() {
         layout.addView(bar)
     }
 
-    private fun section(layout: LinearLayout, title: String) {
-        layout.addView(label("━━ $title ━━").apply { textSize = 18f })
+    private fun section(layout: LinearLayout, title: String): View {
+        val v = label("━━ $title ━━").apply { textSize = 18f }
+        layout.addView(v)
+        return v
     }
 
     private fun buildSubtitleUi(layout: LinearLayout) {
         layout.addView(TextView(this).apply {
-            text = "☝ အပေါ်က ပုံထဲမှာ အပေါ်က ခလုတ် (စာတန်း / Blur / Logo / Zoom) တစ်ခုရွေးပြီး လက်ညှိုးနဲ့ ဆွဲရွှေ့ပါ။ လက်နှစ်ချောင်းနဲ့ ချဲ့/ချုံ့ပါ။"
+            text = t("☝ အပေါ်က ခလုတ် (စာတန်း / Blur / Logo / Zoom / Watermark) တစ်ခုရွေးပြီး ပုံထဲမှာ လက်ညှိုးနဲ့ ဆွဲရွှေ့ပါ။ လက်နှစ်ချောင်းနဲ့ ချဲ့/ချုံ့ပါ။", "☝ Pick a tab above (Subtitle / Blur / Logo / Zoom / Watermark), then drag on the picture with one finger. Pinch with two fingers to resize.")
             setPadding(0, 24, 0, 0)
         })
 
         // ---------- subtitle ----------
-        section(layout, "စာတန်း")
-        layout.addView(label("ဖောင့်"))
+        sectionViews[0] = section(layout, t("စာတန်း", "Subtitle"))
+        layout.addView(label(t("ဖောင့်", "Font")))
         fontSpinner = Spinner(this)
         layout.addView(fontSpinner)
         val fontRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fontRow.addView(Button(this).apply {
-            text = "ဖောင့်ထည့်မယ်"
+            text = t("ဖောင့်ထည့်မယ်", "Add font")
             setOnClickListener {
                 val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -656,7 +744,7 @@ class MainActivity : Activity() {
             }
         })
         fontRow.addView(Button(this).apply {
-            text = "ဖောင့်ဖျက်မယ်"
+            text = t("ဖောင့်ဖျက်မယ်", "Delete font")
             setOnClickListener {
                 val pos = fontSpinner.selectedItemPosition
                 if (pos > 0) {
@@ -686,12 +774,12 @@ class MainActivity : Activity() {
             Color.rgb(255, 105, 180), Color.rgb(128, 0, 128), Color.GREEN,
             Color.rgb(255, 152, 0), Color.CYAN
         )
-        layout.addView(label("စာလုံးအရောင်"))
+        layout.addView(label(t("စာလုံးအရောင်", "Text color")))
         layout.addView(swatchRow(colors10, { style.textColor }) { style.textColor = it })
 
-        layout.addView(label("စာလုံးအနား (Outline) အရောင်"))
+        layout.addView(label(t("စာလုံးအနား (Outline) အရောင်", "Outline color")))
         layout.addView(swatchRow(colors10, { style.outlineColor }) { style.outlineColor = it })
-        addSeek(layout, "Outline အထူ (0 = မရှိ)", 100, { (style.outlineFrac * 400).toInt() }, { "$it" }) {
+        addSeek(layout, t("Outline အထူ (0 = မရှိ)", "Outline thickness (0 = none)"), 100, { (style.outlineFrac * 400).toInt() }, { "$it" }) {
             style.outlineFrac = it / 400f
         }
 
@@ -699,19 +787,19 @@ class MainActivity : Activity() {
             Color.WHITE, Color.BLACK, Color.RED, Color.BLUE, Color.YELLOW,
             Color.rgb(255, 105, 180), Color.rgb(128, 0, 128)
         )
-        layout.addView(label("စာတန်းနောက်ခံအရောင်"))
+        layout.addView(label(t("စာတန်းနောက်ခံအရောင်", "Subtitle background color")))
         layout.addView(swatchRow(bgColors, { style.bgColor }) { style.bgColor = it })
-        addSeek(layout, "နောက်ခံ Opacity", 100, { style.bgAlpha * 100 / 255 }, { "$it%" }) {
+        addSeek(layout, t("နောက်ခံ Opacity", "Background opacity"), 100, { style.bgAlpha * 100 / 255 }, { "$it%" }) {
             style.bgAlpha = it * 255 / 100
         }
-        addSeek(layout, "စာလုံးအရွယ်", 100, { ((style.sizeFrac - 0.02f) / 0.0008f).toInt() }, { "$it" }) {
+        addSeek(layout, t("စာလုံးအရွယ်", "Text size"), 100, { ((style.sizeFrac - 0.02f) / 0.0008f).toInt() }, { "$it" }) {
             style.sizeFrac = 0.02f + it * 0.0008f
         }
 
         // ---------- blur ----------
-        section(layout, "Blur (မူရင်းစာတန်း အုပ်ဖို့)")
+        sectionViews[1] = section(layout, t("Blur (မူရင်းစာတန်း အုပ်ဖို့)", "Blur (cover the original subtitles)"))
         layout.addView(CheckBox(this).apply {
-            text = "Blur ဖွင့်မယ်"
+            text = t("Blur ဖွင့်မယ်", "Enable blur")
             isChecked = edit.blurOn
             setOnCheckedChangeListener { _, on ->
                 edit.blurOn = on
@@ -723,21 +811,21 @@ class MainActivity : Activity() {
                 saveStyle()
             }
         })
-        addSeek(layout, "Blur ပြင်းအား", 100, { ((edit.blurRadius - 0.005f) / 0.0005f).toInt() }, { "$it" }) {
+        addSeek(layout, t("Blur ပြင်းအား", "Blur strength"), 100, { ((edit.blurRadius - 0.005f) / 0.0005f).toInt() }, { "$it" }) {
             edit.blurRadius = 0.005f + it * 0.0005f
         }
         addSeek(layout, "Blur Opacity", 100, { (edit.blurAlpha * 100).toInt() }, { "$it%" }) {
             edit.blurAlpha = it / 100f
         }
-        addSeek(layout, "Blur အကျယ်", 100, { ((edit.blurW - 0.05f) / 0.0095f).toInt() }, { "$it" }) {
+        addSeek(layout, t("Blur အကျယ်", "Blur width"), 100, { ((edit.blurW - 0.05f) / 0.0095f).toInt() }, { "$it" }) {
             edit.blurW = 0.05f + it * 0.0095f
         }
-        addSeek(layout, "Blur အမြင့်", 100, { ((edit.blurH - 0.03f) / 0.0097f).toInt() }, { "$it" }) {
+        addSeek(layout, t("Blur အမြင့်", "Blur height"), 100, { ((edit.blurH - 0.03f) / 0.0097f).toInt() }, { "$it" }) {
             edit.blurH = 0.03f + it * 0.0097f
         }
 
         // ---------- ratio + border ----------
-        section(layout, "ဗီဒီယို Ratio")
+        section(layout, t("ဗီဒီယို Ratio", "Video ratio"))
         layout.addView(Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.RATIO_NAMES
@@ -756,7 +844,7 @@ class MainActivity : Activity() {
                 override fun onNothingSelected(p: AdapterView<*>?) {}
             }
         })
-        layout.addView(label("ဗီဒီယိုကို ဘောင်ထဲ ထည့်ပုံ"))
+        layout.addView(label(t("ဗီဒီယိုကို ဘောင်ထဲ ထည့်ပုံ", "How the video fits the frame")))
         layout.addView(Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.FIT_NAMES
@@ -775,7 +863,7 @@ class MainActivity : Activity() {
             }
         })
 
-        section(layout, "ဗီဒီယို Border")
+        section(layout, t("ဗီဒီယို Border", "Video border"))
         layout.addView(Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.BORDER_NAMES
@@ -798,7 +886,7 @@ class MainActivity : Activity() {
                 b.setBackgroundColor(if (i == edit.borderSize) Color.parseColor("#FF9800") else Color.LTGRAY)
             }
         }
-        listOf("အသေး", "အလတ်", "အကြီး").forEachIndexed { i, n ->
+        listOf(t("အသေး", "Small"), t("အလတ်", "Medium"), t("အကြီး", "Large")).forEachIndexed { i, n ->
             val b = Button(this).apply {
                 text = n
                 setOnClickListener {
@@ -812,17 +900,17 @@ class MainActivity : Activity() {
             sizeRow.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
         paintSizes()
-        layout.addView(label("Border အရွယ်"))
+        layout.addView(label(t("Border အရွယ်", "Border size")))
         layout.addView(sizeRow)
 
         // ---------- video ----------
-        section(layout, "ဗီဒီယို (Zoom / Mirror / Filter)")
+        sectionViews[3] = section(layout, t("ဗီဒီယို (Zoom / Mirror / Filter)", "Video (Zoom / Mirror / Filter)"))
         addSeek(layout, "Zoom", 300, { ((edit.zoom - 1f) * 100).toInt() }, { "${1 + it / 100.0}x" }) {
             edit.zoom = 1f + it / 100f
             edit.clampPan()
         }
         layout.addView(Button(this).apply {
-            text = "Zoom ပြန်ထားမယ်"
+            text = t("Zoom ပြန်ထားမယ်", "Reset zoom")
             setOnClickListener {
                 edit.zoom = 1f
                 edit.panX = 0.5f
@@ -832,7 +920,7 @@ class MainActivity : Activity() {
             }
         })
         layout.addView(CheckBox(this).apply {
-            text = "ဘယ်ညာ ပြောင်းမယ် (Mirror / Flip)"
+            text = t("ဘယ်ညာ ပြောင်းမယ် (Mirror / Flip)", "Mirror / Flip")
             isChecked = edit.flip
             setOnCheckedChangeListener { _, on ->
                 edit.flip = on
@@ -858,10 +946,10 @@ class MainActivity : Activity() {
         })
 
         // ---------- logo ----------
-        section(layout, "Channel Logo")
+        sectionViews[2] = section(layout, "Channel Logo")
         val logoRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         logoRow.addView(Button(this).apply {
-            text = "Logo ရွေးမယ်"
+            text = t("Logo ရွေးမယ်", "Choose logo")
             setOnClickListener {
                 val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -871,7 +959,7 @@ class MainActivity : Activity() {
             }
         })
         logoRow.addView(Button(this).apply {
-            text = "Logo ဖျက်မယ်"
+            text = t("Logo ဖျက်မယ်", "Delete logo")
             setOnClickListener {
                 edit.logo = null
                 File(filesDir, "logo.png").delete()
@@ -879,11 +967,60 @@ class MainActivity : Activity() {
             }
         })
         layout.addView(logoRow)
-        addSeek(layout, "Logo အရွယ်", 100, { ((edit.logoSize - 0.04f) / 0.0056f).toInt() }, { "$it" }) {
+        addSeek(layout, t("Logo အရွယ်", "Logo size"), 100, { ((edit.logoSize - 0.04f) / 0.0056f).toInt() }, { "$it" }) {
             edit.logoSize = 0.04f + it * 0.0056f
         }
         addSeek(layout, "Logo Opacity", 100, { (edit.logoAlpha * 100).toInt() }, { "$it%" }) {
             edit.logoAlpha = it / 100f
+        }
+
+        // ---------- watermark ----------
+        sectionViews[4] = section(layout, "Watermark")
+        layout.addView(EditText(this).apply {
+            hint = t("Watermark စာသား ရိုက်ပါ", "Type the watermark text")
+            setText(edit.wmText)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+
+                override fun afterTextChanged(s: Editable?) {
+                    edit.wmText = s?.toString() ?: ""
+                    if (edit.target != 4) {
+                        edit.target = 4
+                        paintTargets()
+                    }
+                    preview.invalidate()
+                    saveStyle()
+                }
+            })
+        })
+        layout.addView(label(t("Watermark အရောင်", "Watermark color")))
+        layout.addView(swatchRow(colors10, { edit.wmColor }) { edit.wmColor = it })
+        layout.addView(label(t("Watermark ပုံစံ (Animation)", "Watermark style (animation)")))
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.WM_MODE_NAMES
+            )
+            setSelection(edit.wmMode)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.wmMode = pos
+                    preview.invalidate()
+                    saveStyle()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        addSeek(layout, t("Watermark အရွယ်", "Watermark size"), 100, { ((edit.wmSize - 0.015f) / 0.00105f).toInt() }, { "$it" }) {
+            edit.wmSize = 0.015f + it * 0.00105f
+        }
+        addSeek(layout, "Watermark Opacity", 100, { (edit.wmAlpha * 100).toInt() }, { "$it%" }) {
+            edit.wmAlpha = it / 100f
+        }
+        addSeek(layout, t("Animation မြန်နှုန်း", "Animation speed"), 100, { ((30f - edit.wmPeriod) / 0.26f).toInt() }, { "$it" }) {
+            edit.wmPeriod = 30f - it * 0.26f
         }
     }
 
@@ -974,7 +1111,7 @@ class MainActivity : Activity() {
                 requestFrame(minOf(1000L, dur / 2))
             }
         } catch (e: Throwable) {
-            runOnUiThread { status.text = "ဗီဒီယိုပုံ မဖတ်နိုင်ပါ: ${e.message}" }
+            runOnUiThread { status.text = t("ဗီဒီယိုပုံ မဖတ်နိုင်ပါ: ${e.message}", "Can't read the video frame: ${e.message}") }
         }
     }
 
@@ -1043,7 +1180,7 @@ class MainActivity : Activity() {
 
     private fun startPlay() {
         if (retriever == null || durMs <= 0) {
-            status.text = "ဗီဒီယို အရင်ရွေးပါ"
+            status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
             return
         }
         playing = true
@@ -1064,15 +1201,15 @@ class MainActivity : Activity() {
     private fun burnVideo() {
         val uri = videoUri
         if (uri == null) {
-            status.text = "ဗီဒီယို အရင်ရွေးပါ"
+            status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
             return
         }
         if (busy || !audioFile().exists()) {
-            status.text = "ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ"
+            status.text = t("ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ", "Generate the voice first")
             return
         }
         if (vidW <= 0 || vidH <= 0) {
-            status.text = "ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ပြန်နှိပ်ပါ"
+            status.text = t("ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ပြန်နှိပ်ပါ", "Video info isn't loaded yet. Wait a moment and tap again")
             return
         }
         stopPlayer()
@@ -1081,12 +1218,13 @@ class MainActivity : Activity() {
         val src = loadSrcSpans()
         val ed = edit.copy()
         val outSz = ed.outSize(vidW, vidH)
-        val overlay = SubOverlay(src, outSz[0], outSz[1], style.copy(), ed)
+        val overlay = SubOverlay(src, outSz[0], outSz[1], style.copy(), ed, 1.0 / used)
         val tmp = File(cacheDir, "burn.mp4")
         tmp.delete()
         busy = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        status.text = "စာတန်း ထည့်နေသည်... 0%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)"
+        status.text = t("စာတန်း ထည့်နေသည်... 0%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)", "Rendering... 0%
+(Keep the phone screen on)")
         try {
             val item = EditedMediaItem.Builder(MediaItem.fromUri(uri))
                 .setRemoveAudio(true)
@@ -1107,12 +1245,12 @@ class MainActivity : Activity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         transformer = null
                         busy = false
-                        runJob("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...") {
+                        runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
                             val out = File(filesDir, "recap.mp4")
                             out.delete()
                             VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp), audioFile(), out, used)
                             tmp.delete()
-                            finishExport(out, "ပြင်ဆင်ပြီး ဗီဒီယို ပြီးပါပြီ ✅")
+                            finishExport(out, t("ပြင်ဆင်ပြီး ဗီဒီယို ပြီးပါပြီ ✅", "Video with edits is done ✅"))
                         }
                     }
 
@@ -1124,7 +1262,7 @@ class MainActivity : Activity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         transformer = null
                         busy = false
-                        status.text = "မအောင်မြင်ပါ ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}"
+                        status.text = t("မအောင်မြင်ပါ ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}", "Failed ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}")
                     }
                 })
                 .build()
@@ -1136,7 +1274,8 @@ class MainActivity : Activity() {
                 override fun run() {
                     if (transformer !== t) return
                     if (t.getProgress(holder) != Transformer.PROGRESS_STATE_NOT_STARTED) {
-                        status.text = "စာတန်း ထည့်နေသည်... ${holder.progress}%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)"
+                        status.text = t("စာတန်း ထည့်နေသည်... ${holder.progress}%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)", "Rendering... ${holder.progress}%
+(Keep the phone screen on)")
                     }
                     handler.postDelayed(this, 500)
                 }
@@ -1146,27 +1285,28 @@ class MainActivity : Activity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             transformer = null
             busy = false
-            status.text = "မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}"
+            status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌
+${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
     private fun mergeVideo() {
         val uri = videoUri
         if (uri == null) {
-            status.text = "ဗီဒီယို အရင်ရွေးပါ"
+            status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
             return
         }
         if (busy || !audioFile().exists()) {
-            status.text = "အသံ အရင်ထုတ်ပါ"
+            status.text = t("အသံ အရင်ထုတ်ပါ", "Generate the voice first")
             return
         }
         stopPlayer()
-        runJob("ဗီဒီယိုနဲ့ ပေါင်းနေသည်...") {
+        runJob(t("ဗီဒီယိုနဲ့ ပေါင်းနေသည်...", "Merging with video...")) {
             val out = File(filesDir, "recap.mp4")
             out.delete()
             val used = getSharedPreferences("recap", 0).getFloat("speed", 1f).toDouble()
             VideoMerger.merge(this, uri, audioFile(), out, used)
-            finishExport(out, "အသံပဲ ပေါင်းပြီးပါပြီ ✅ (ပြင်ဆင်မှု မပါ)")
+            finishExport(out, t("အသံပဲ ပေါင်းပြီးပါပြီ ✅ (ပြင်ဆင်မှု မပါ)", "Audio-only merge done ✅ (no edits)"))
         }
     }
 
@@ -1181,19 +1321,19 @@ class MainActivity : Activity() {
 
     private fun clearJson() {
         if (busy) {
-            status.text = "အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ"
+            status.text = t("အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ", "Busy, please wait")
             return
         }
         input.setText("")
-        sampleText = "စာတန်း နမူနာ"
+        sampleText = t("စာတန်း နမူနာ", "Sample subtitle")
         preview.sample = sampleText
         preview.invalidate()
-        status.text = "JSON ဖျက်ပြီးပါပြီ ✅"
+        status.text = t("JSON ဖျက်ပြီးပါပြီ ✅", "JSON cleared ✅")
     }
 
     private fun deleteSrt() {
         if (busy) {
-            status.text = "အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ"
+            status.text = t("အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ", "Busy, please wait")
             return
         }
         File(filesDir, "recap.srt").delete()
@@ -1201,7 +1341,7 @@ class MainActivity : Activity() {
         srcSpans = null
         preview.sample = sampleText
         preview.invalidate()
-        status.text = "SRT / စာတန်း ဖျက်ပြီးပါပြီ ✅ (အသံဖိုင်ကို မဖျက်ပါဘူး)"
+        status.text = t("SRT / စာတန်း ဖျက်ပြီးပါပြီ ✅ (အသံဖိုင်ကို မဖျက်ပါဘူး)", "SRT / subtitles deleted ✅ (the audio file is kept)")
     }
 
     private fun parseSrt(raw: String): JSONArray {
@@ -1236,12 +1376,13 @@ class MainActivity : Activity() {
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("Gallery ထဲ မဖန်တီးနိုင်ပါ")
+            ?: throw IllegalStateException(t("Gallery ထဲ မဖန်တီးနိုင်ပါ", "Couldn't create the Gallery entry"))
         contentResolver.openOutputStream(uri)!!.use { o -> src.inputStream().use { it.copyTo(o) } }
         val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
         contentResolver.update(uri, done, null, null)
         src.delete()
-        return "Gallery ထဲ သိမ်းပြီးပါပြီ ✅\nMovies/Recap/$name"
+        return t("Gallery ထဲ သိမ်းပြီးပါပြီ ✅\nMovies/Recap/$name", "Saved to Gallery ✅
+Movies/Recap/$name")
     }
 
     // Runs on the worker thread. Android 10+: save to Gallery automatically; older: ask for a place.
@@ -1252,16 +1393,18 @@ class MainActivity : Activity() {
                 "$label $mb MB\n" + saveToGallery(out)
             } catch (e: Throwable) {
                 runOnUiThread { askSaveVideo() }
-                "$label $mb MB\nGallery ထဲ မသိမ်းနိုင်လို့ နေရာ ရွေးပါ (${e.message})"
+                t("$label $mb MB\nGallery ထဲ မသိမ်းနိုင်လို့ နေရာ ရွေးပါ (${e.message})", "$label $mb MB
+Couldn't save to Gallery, choose a place (${e.message})")
             }
         }
         runOnUiThread { askSaveVideo() }
-        return "$label $mb MB\nသိမ်းမယ့်နေရာ ရွေးပါ"
+        return t("$label $mb MB\nသိမ်းမယ့်နေရာ ရွေးပါ", "$label $mb MB
+Choose where to save")
     }
 
     private fun clearVideo() {
         if (busy) {
-            status.text = "အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ"
+            status.text = t("အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ", "Busy, please wait")
             return
         }
         stopPlay()
@@ -1280,10 +1423,10 @@ class MainActivity : Activity() {
         seekBar.max = 1
         seekBar.progress = 0
         timeText.text = "0:00"
-        videoInfo.text = "ဗီဒီယို မရွေးရသေးပါ"
+        videoInfo.text = t("ဗီဒီယို မရွေးရသေးပါ", "No video selected")
         File(filesDir, "recap.mp4").delete()
         File(cacheDir, "burn.mp4").delete()
-        status.text = "ဗီဒီယို ဖယ်ပြီးပါပြီ ✅ (ဖုန်းထဲက မူရင်းဖိုင်ကို မဖျက်ပါဘူး)"
+        status.text = t("ဗီဒီယို ဖယ်ပြီးပါပြီ ✅ (ဖုန်းထဲက မူရင်းဖိုင်ကို မဖျက်ပါဘူး)", "Video removed ✅ (the original file on your phone is not deleted)")
     }
 
     private fun askSaveVideo() {
@@ -1304,14 +1447,15 @@ class MainActivity : Activity() {
                 preview.sample = sampleText
             }
             preview.invalidate()
-            val sb = StringBuilder("အပိုင်း ${arr.length()} ခု\n")
+            val sb = StringBuilder(t("အပိုင်း ${arr.length()} ခု\n", "${arr.length()} segments
+"))
             for (i in 0 until minOf(arr.length(), 3)) {
                 val o = arr.getJSONObject(i)
                 sb.append("${o.getDouble("start")}-${o.getDouble("end")}: ${o.getString("text")}\n")
             }
             status.text = sb.toString()
         } catch (e: Exception) {
-            status.text = "JSON မမှန်ပါ: ${e.message}"
+            status.text = t("JSON မမှန်ပါ: ${e.message}", "Invalid JSON: ${e.message}")
         }
     }
 
@@ -1328,11 +1472,11 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == modelCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            runJob("Model ထည့်နေသည်...") {
+            runJob(t("Model ထည့်နေသည်...", "Installing model...")) {
                 engine?.close()
                 engine = null
                 contentResolver.openInputStream(uri)!!.use { TtsEngine.install(it, modelDir()) }
-                "Model ထည့်ပြီးပါပြီ ✅"
+                t("Model ထည့်ပြီးပါပြီ ✅", "Model installed ✅")
             }
         }
         if (requestCode == srtImportCode && resultCode == RESULT_OK) {
@@ -1341,16 +1485,17 @@ class MainActivity : Activity() {
                 val raw = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
                 val arr = parseSrt(raw)
                 if (arr.length() == 0) {
-                    status.text = "SRT ထဲမှာ စာတန်း မတွေ့ပါ ❌ (.srt ဖိုင်ကို ရွေးပါ)"
+                    status.text = t("SRT ထဲမှာ စာတန်း မတွေ့ပါ ❌ (.srt ဖိုင်ကို ရွေးပါ)", "No subtitles found in the SRT ❌ (choose a .srt file)")
                 } else {
                     input.setText(arr.toString(2))
                     sampleText = arr.getJSONObject(0).getString("text")
                     preview.sample = sampleText
                     preview.invalidate()
-                    status.text = "SRT ထည့်ပြီးပါပြီ ✅ အပိုင်း ${arr.length()} ခု\nကိုယ့်အသံနဲ့ ဖတ်မယ် ကို နှိပ်ပါ"
+                    status.text = t("SRT ထည့်ပြီးပါပြီ ✅ အပိုင်း ${arr.length()} ခု\nကိုယ့်အသံနဲ့ ဖတ်မယ် ကို နှိပ်ပါ", "SRT added ✅ ${arr.length()} segments
+Tap Read in my voice")
                 }
             } catch (e: Throwable) {
-                status.text = "SRT မဖတ်နိုင်ပါ ❌ ${e.message}"
+                status.text = t("SRT မဖတ်နိုင်ပါ ❌ ${e.message}", "Can't read the SRT ❌ ${e.message}")
             }
         }
         if (requestCode == logoCode && resultCode == RESULT_OK) {
@@ -1368,9 +1513,9 @@ class MainActivity : Activity() {
                 edit.target = 2
                 paintTargets()
                 preview.invalidate()
-                status.text = "Logo ထည့်ပြီးပါပြီ ✅ ဆွဲရွှေ့ပါ"
+                status.text = t("Logo ထည့်ပြီးပါပြီ ✅ ဆွဲရွှေ့ပါ", "Logo added ✅ drag it into place")
             } catch (e: Throwable) {
-                status.text = "Logo မဖတ်နိုင်ပါ ❌ ${e.message}"
+                status.text = t("Logo မဖတ်နိုင်ပါ ❌ ${e.message}", "Can't read the logo ❌ ${e.message}")
             }
         }
         if (requestCode == fontCode && resultCode == RESULT_OK) {
@@ -1379,29 +1524,29 @@ class MainActivity : Activity() {
         }
         if (requestCode == saveSrtCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            runJob("စာတန်း သိမ်းနေသည်...") {
+            runJob(t("စာတန်း သိမ်းနေသည်...", "Saving SRT...")) {
                 contentResolver.openOutputStream(uri)!!.use { out ->
                     File(filesDir, "recap.srt").inputStream().use { it.copyTo(out) }
                 }
-                "စာတန်း သိမ်းပြီးပါပြီ ✅"
+                t("စာတန်း သိမ်းပြီးပါပြီ ✅", "SRT saved ✅")
             }
         }
         if (requestCode == saveVideoCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            runJob("ဗီဒီယို သိမ်းနေသည်...") {
+            runJob(t("ဗီဒီယို သိမ်းနေသည်...", "Saving video...")) {
                 contentResolver.openOutputStream(uri)!!.use { out ->
                     File(filesDir, "recap.mp4").inputStream().use { it.copyTo(out) }
                 }
-                "ဗီဒီယို သိမ်းပြီးပါပြီ ✅"
+                t("ဗီဒီယို သိမ်းပြီးပါပြီ ✅", "Video saved ✅")
             }
         }
         if (requestCode == saveCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            runJob("သိမ်းနေသည်...") {
+            runJob(t("သိမ်းနေသည်...", "Saving...")) {
                 contentResolver.openOutputStream(uri)!!.use { out ->
                     audioFile().inputStream().use { it.copyTo(out) }
                 }
-                "သိမ်းပြီးပါပြီ ✅"
+                t("သိမ်းပြီးပါပြီ ✅", "Saved ✅")
             }
         }
         if (requestCode == pickCode && resultCode == RESULT_OK) {
