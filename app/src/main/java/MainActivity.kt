@@ -326,8 +326,7 @@ class MainActivity : Activity() {
             val result = try {
                 job()
             } catch (e: Throwable) {
-                t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌
-${e.javaClass.simpleName}: ${e.message}")
+                t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌\n${e.javaClass.simpleName}: ${e.message}")
             }
             runOnUiThread {
                 busy = false
@@ -1166,8 +1165,8 @@ ${e.javaClass.simpleName}: ${e.message}")
         if (videoUri == null) return
         curMs = at
         if (bmp != null) preview.frame = bmp
-        val t = at / 1000.0
-        val hit = loadSrcSpans().firstOrNull { t >= it.start && t < it.end }
+        val sec = at / 1000.0
+        val hit = loadSrcSpans().firstOrNull { sec >= it.start && sec < it.end }
         preview.sample = hit?.text ?: if (playing) "" else sampleText
         preview.invalidate()
         timeText.text = fmtMs(at) + "/" + fmtMs(durMs)
@@ -1223,8 +1222,7 @@ ${e.javaClass.simpleName}: ${e.message}")
         tmp.delete()
         busy = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        status.text = t("စာတန်း ထည့်နေသည်... 0%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)", "Rendering... 0%
-(Keep the phone screen on)")
+        status.text = t("စာတန်း ထည့်နေသည်... 0%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)", "Rendering... 0%\n(Keep the phone screen on)")
         try {
             val item = EditedMediaItem.Builder(MediaItem.fromUri(uri))
                 .setRemoveAudio(true)
@@ -1238,7 +1236,7 @@ ${e.javaClass.simpleName}: ${e.message}")
                     )
                 )
                 .build()
-            val t = Transformer.Builder(this)
+            val tf = Transformer.Builder(this)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
@@ -1266,16 +1264,15 @@ ${e.javaClass.simpleName}: ${e.message}")
                     }
                 })
                 .build()
-            transformer = t
-            t.start(item, tmp.absolutePath)
+            transformer = tf
+            tf.start(item, tmp.absolutePath)
             val holder = ProgressHolder()
             val handler = Handler(Looper.getMainLooper())
             val poll = object : Runnable {
                 override fun run() {
-                    if (transformer !== t) return
-                    if (t.getProgress(holder) != Transformer.PROGRESS_STATE_NOT_STARTED) {
-                        status.text = t("စာတန်း ထည့်နေသည်... ${holder.progress}%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)", "Rendering... ${holder.progress}%
-(Keep the phone screen on)")
+                    if (transformer !== tf) return
+                    if (tf.getProgress(holder) != Transformer.PROGRESS_STATE_NOT_STARTED) {
+                        status.text = t("စာတန်း ထည့်နေသည်... ${holder.progress}%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)", "Rendering... ${holder.progress}%\n(Keep the phone screen on)")
                     }
                     handler.postDelayed(this, 500)
                 }
@@ -1285,8 +1282,7 @@ ${e.javaClass.simpleName}: ${e.message}")
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             transformer = null
             busy = false
-            status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌
-${e.javaClass.simpleName}: ${e.message}")
+            status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌\n${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
@@ -1381,8 +1377,7 @@ ${e.javaClass.simpleName}: ${e.message}")
         val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
         contentResolver.update(uri, done, null, null)
         src.delete()
-        return t("Gallery ထဲ သိမ်းပြီးပါပြီ ✅\nMovies/Recap/$name", "Saved to Gallery ✅
-Movies/Recap/$name")
+        return t("Gallery ထဲ သိမ်းပြီးပါပြီ ✅\nMovies/Recap/$name", "Saved to Gallery ✅\nMovies/Recap/$name")
     }
 
     // Runs on the worker thread. Android 10+: save to Gallery automatically; older: ask for a place.
@@ -1393,13 +1388,11 @@ Movies/Recap/$name")
                 "$label $mb MB\n" + saveToGallery(out)
             } catch (e: Throwable) {
                 runOnUiThread { askSaveVideo() }
-                t("$label $mb MB\nGallery ထဲ မသိမ်းနိုင်လို့ နေရာ ရွေးပါ (${e.message})", "$label $mb MB
-Couldn't save to Gallery, choose a place (${e.message})")
+                t("$label $mb MB\nGallery ထဲ မသိမ်းနိုင်လို့ နေရာ ရွေးပါ (${e.message})", "$label $mb MB\nCouldn't save to Gallery, choose a place (${e.message})")
             }
         }
         runOnUiThread { askSaveVideo() }
-        return t("$label $mb MB\nသိမ်းမယ့်နေရာ ရွေးပါ", "$label $mb MB
-Choose where to save")
+        return t("$label $mb MB\nသိမ်းမယ့်နေရာ ရွေးပါ", "$label $mb MB\nChoose where to save")
     }
 
     private fun clearVideo() {
@@ -1447,8 +1440,7 @@ Choose where to save")
                 preview.sample = sampleText
             }
             preview.invalidate()
-            val sb = StringBuilder(t("အပိုင်း ${arr.length()} ခု\n", "${arr.length()} segments
-"))
+            val sb = StringBuilder(t("အပိုင်း ${arr.length()} ခု\n", "${arr.length()} segments\n"))
             for (i in 0 until minOf(arr.length(), 3)) {
                 val o = arr.getJSONObject(i)
                 sb.append("${o.getDouble("start")}-${o.getDouble("end")}: ${o.getString("text")}\n")
@@ -1491,8 +1483,7 @@ Choose where to save")
                     sampleText = arr.getJSONObject(0).getString("text")
                     preview.sample = sampleText
                     preview.invalidate()
-                    status.text = t("SRT ထည့်ပြီးပါပြီ ✅ အပိုင်း ${arr.length()} ခု\nကိုယ့်အသံနဲ့ ဖတ်မယ် ကို နှိပ်ပါ", "SRT added ✅ ${arr.length()} segments
-Tap Read in my voice")
+                    status.text = t("SRT ထည့်ပြီးပါပြီ ✅ အပိုင်း ${arr.length()} ခု\nကိုယ့်အသံနဲ့ ဖတ်မယ် ကို နှိပ်ပါ", "SRT added ✅ ${arr.length()} segments\nTap Read in my voice")
                 }
             } catch (e: Throwable) {
                 status.text = t("SRT မဖတ်နိုင်ပါ ❌ ${e.message}", "Can't read the SRT ❌ ${e.message}")
