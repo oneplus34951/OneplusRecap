@@ -32,6 +32,40 @@ class EditState {
     var logoSize = 0.15f
     var logoAlpha = 1f
     var target = 0
+    var ratio = 0
+    var fitMode = 0
+    var borderStyle = 0
+    var borderSize = 1
+
+    fun outAspect(srcAr: Float): Float = if (ratio == 0) srcAr else RATIOS[ratio]
+
+    // size of the video rectangle inside the output frame (fractions of output width/height)
+    fun rectFrac(srcAr: Float): FloatArray {
+        val o = outAspect(srcAr)
+        return if (fitMode == 2) floatArrayOf(maxOf(1f, srcAr / o), maxOf(1f, o / srcAr))
+        else floatArrayOf(minOf(1f, srcAr / o), minOf(1f, o / srcAr))
+    }
+
+    fun coverFrac(srcAr: Float): FloatArray {
+        val o = outAspect(srcAr)
+        return floatArrayOf(maxOf(1f, srcAr / o), maxOf(1f, o / srcAr))
+    }
+
+    fun outSize(inW: Int, inH: Int): IntArray {
+        if (ratio == 0) return intArrayOf(inW, inH)
+        val r = RATIOS[ratio]
+        val longSide = minOf(1920, maxOf(inW, inH))
+        val w: Int
+        val h: Int
+        if (r >= 1f) {
+            w = longSide
+            h = (longSide / r).toInt()
+        } else {
+            h = longSide
+            w = (longSide * r).toInt()
+        }
+        return intArrayOf(maxOf(2, w / 2 * 2), maxOf(2, h / 2 * 2))
+    }
 
     fun clampPan() {
         val half = 0.5f / zoom
@@ -39,7 +73,7 @@ class EditState {
         panY = panY.coerceIn(half, 1f - half)
     }
 
-    fun needsVideoEffect() = zoom > 1.001f || flip || filter != 0 || (blurOn && blurAlpha > 0f)
+    fun needsVideoEffect() = ratio != 0 || zoom > 1.001f || flip || filter != 0 || (blurOn && blurAlpha > 0f)
 
     fun copy(): EditState {
         val e = EditState()
@@ -48,7 +82,23 @@ class EditState {
         e.blurAlpha = blurAlpha; e.blurRadius = blurRadius
         e.logo = logo; e.logoCx = logoCx; e.logoCy = logoCy; e.logoSize = logoSize; e.logoAlpha = logoAlpha
         e.target = target
+        e.ratio = ratio; e.fitMode = fitMode; e.borderStyle = borderStyle; e.borderSize = borderSize
         return e
+    }
+
+    companion object {
+        val RATIO_NAMES = listOf("မူရင်း", "16:9", "9:16", "1:1", "4:3", "4:5", "2.35:1", "3:4")
+        val RATIOS = floatArrayOf(0f, 16f / 9f, 9f / 16f, 1f, 4f / 3f, 4f / 5f, 2.35f, 3f / 4f)
+        val FIT_NAMES = listOf(
+            "ဘောင်ထဲ ထည့်မယ် (နောက်ခံ အနက်)",
+            "ဘောင်ထဲ ထည့်မယ် (နောက်ခံ Blur)",
+            "ဘောင်ပြည့် ဖြည့်မယ် (အစွန်း ဖြတ်မယ်)"
+        )
+        val BORDER_NAMES = listOf(
+            "မရှိ", "White (ဖြူ)", "Red (အနီ)", "Blue (အပြာ)", "Yellow (အဝါ)", "Purple (ခရမ်း)",
+            "Green (အစိမ်း)", "Gray (ခဲရောင်)", "Emerald (မြ)", "Pink (ပန်းရောင်)", "Rainbow (သက်တန့်)",
+            "Neon Pink", "Neon Cyan", "Neon Green", "Neon Purple", "Neon Yellow"
+        )
     }
 }
 
@@ -114,6 +164,7 @@ class EditShaderProgram(useHdr: Boolean, private val e: EditState) : BaseGlShade
     }
     private var w = 1
     private var h = 1
+    private var srcAr = 1f
 
     init {
         program.setBufferAttribute(
@@ -124,9 +175,11 @@ class EditShaderProgram(useHdr: Boolean, private val e: EditState) : BaseGlShade
     }
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
-        w = inputWidth
-        h = inputHeight
-        return Size(inputWidth, inputHeight)
+        val s = e.outSize(inputWidth, inputHeight)
+        w = s[0]
+        h = s[1]
+        srcAr = inputWidth.toFloat() / inputHeight
+        return Size(w, h)
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
@@ -147,6 +200,9 @@ class EditShaderProgram(useHdr: Boolean, private val e: EditState) : BaseGlShade
             )
             program.setFloatsUniform("uZoom", floatArrayOf(e.zoom, e.panX, 1f - e.panY))
             program.setFloatUniform("uFlip", if (e.flip) 1f else 0f)
+            program.setFloatsUniform("uFit", e.rectFrac(srcAr))
+            program.setFloatsUniform("uFill", e.coverFrac(srcAr))
+            program.setFloatUniform("uBg", if (e.fitMode == 1) 1f else 0f)
             program.setFloatsUniform("uCm", Filters.glMatrix(e.filter))
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -188,11 +244,35 @@ uniform vec2 uStep;
 uniform vec3 uZoom;
 uniform float uFlip;
 uniform mat4 uCm;
+uniform vec2 uFit;
+uniform vec2 uFill;
+uniform float uBg;
+
+vec3 sampleSrc(vec2 q) {
+  vec2 p = clamp(q, 0.0, 1.0);
+  if (uFlip > 0.5) { p.x = 1.0 - p.x; }
+  return texture2D(uTexSampler, p).rgb;
+}
+
+vec3 bgAt(vec2 uv) {
+  vec2 q = (uv - 0.5) / uFill + 0.5;
+  vec3 sum = vec3(0.0);
+  for (int i = -3; i <= 3; i++) {
+    for (int j = -3; j <= 3; j++) {
+      sum += sampleSrc(q + vec2(float(i), float(j)) * 0.03);
+    }
+  }
+  return sum / 49.0 * 0.6;
+}
 
 vec3 fetch(vec2 uv) {
-  vec2 p = (uv - 0.5) / uZoom.x + vec2(uZoom.y, uZoom.z);
-  if (uFlip > 0.5) { p.x = 1.0 - p.x; }
-  return texture2D(uTexSampler, clamp(p, 0.0, 1.0)).rgb;
+  vec2 q = (uv - 0.5) / uFit + 0.5;
+  if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) {
+    if (uBg > 0.5) { return bgAt(uv); }
+    return vec3(0.0);
+  }
+  vec2 p = (q - 0.5) / uZoom.x + vec2(uZoom.y, uZoom.z);
+  return sampleSrc(p);
 }
 
 void main() {

@@ -405,6 +405,10 @@ class MainActivity : Activity() {
         style.outlineColor = p.getInt("sub_ocolor", Color.BLACK)
         style.outlineFrac = p.getFloat("sub_ofrac", 0f)
         style.typeface = loadFont(p.getString("sub_font", "") ?: "")
+        edit.ratio = p.getInt("e_ratio", 0)
+        edit.fitMode = p.getInt("e_fit", 0)
+        edit.borderStyle = p.getInt("e_border", 0)
+        edit.borderSize = p.getInt("e_bsize", 1)
         edit.flip = p.getBoolean("e_flip", false)
         edit.filter = p.getInt("e_filter", 0)
         edit.blurOn = p.getBoolean("e_blur_on", false)
@@ -432,6 +436,10 @@ class MainActivity : Activity() {
             .putFloat("sub_cy", style.cy)
             .putInt("sub_ocolor", style.outlineColor)
             .putFloat("sub_ofrac", style.outlineFrac)
+            .putInt("e_ratio", edit.ratio)
+            .putInt("e_fit", edit.fitMode)
+            .putInt("e_border", edit.borderStyle)
+            .putInt("e_bsize", edit.borderSize)
             .putBoolean("e_flip", edit.flip)
             .putInt("e_filter", edit.filter)
             .putBoolean("e_blur_on", edit.blurOn)
@@ -709,6 +717,85 @@ class MainActivity : Activity() {
             edit.blurH = 0.03f + it * 0.0097f
         }
 
+        // ---------- ratio + border ----------
+        section(layout, "ဗီဒီယို Ratio")
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.RATIO_NAMES
+            )
+            setSelection(edit.ratio)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    if (pos != edit.ratio) {
+                        edit.ratio = pos
+                        preview.requestLayout()
+                        preview.invalidateBase()
+                        saveStyle()
+                    }
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        layout.addView(label("ဗီဒီယိုကို ဘောင်ထဲ ထည့်ပုံ"))
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.FIT_NAMES
+            )
+            setSelection(edit.fitMode)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    if (pos != edit.fitMode) {
+                        edit.fitMode = pos
+                        preview.invalidateBase()
+                        saveStyle()
+                    }
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+
+        section(layout, "ဗီဒီယို Border")
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.BORDER_NAMES
+            )
+            setSelection(edit.borderStyle)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.borderStyle = pos
+                    preview.invalidate()
+                    saveStyle()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        val sizeBtns = ArrayList<Button>()
+        val sizeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun paintSizes() {
+            sizeBtns.forEachIndexed { i, b ->
+                b.setBackgroundColor(if (i == edit.borderSize) Color.parseColor("#FF9800") else Color.LTGRAY)
+            }
+        }
+        listOf("အသေး", "အလတ်", "အကြီး").forEachIndexed { i, n ->
+            val b = Button(this).apply {
+                text = n
+                setOnClickListener {
+                    edit.borderSize = i
+                    paintSizes()
+                    preview.invalidate()
+                    saveStyle()
+                }
+            }
+            sizeBtns.add(b)
+            sizeRow.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        paintSizes()
+        layout.addView(label("Border အရွယ်"))
+        layout.addView(sizeRow)
+
         // ---------- video ----------
         section(layout, "ဗီဒီယို (Zoom / Mirror / Filter)")
         addSeek(layout, "Zoom", 300, { ((edit.zoom - 1f) * 100).toInt() }, { "${1 + it / 100.0}x" }) {
@@ -980,7 +1067,8 @@ class MainActivity : Activity() {
         val used = prefs.getFloat("speed", 1f).toDouble()
         val src = loadSrcSpans()
         val ed = edit.copy()
-        val overlay = SubOverlay(src, vidW, vidH, style.copy(), ed)
+        val outSz = ed.outSize(vidW, vidH)
+        val overlay = SubOverlay(src, outSz[0], outSz[1], style.copy(), ed)
         val tmp = File(cacheDir, "burn.mp4")
         tmp.delete()
         busy = true

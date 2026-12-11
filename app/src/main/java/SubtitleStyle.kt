@@ -2,6 +2,9 @@ package com.me.recap
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.ColorMatrix
+import android.graphics.SweepGradient
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrixColorFilter
@@ -125,9 +128,62 @@ object SubRender {
         c.drawBitmap(lg, null, r, p)
     }
 
+    private val BORDER_COLORS = intArrayOf(
+        0, Color.WHITE, Color.RED, Color.BLUE, Color.YELLOW, Color.rgb(128, 0, 128),
+        Color.GREEN, Color.GRAY, Color.rgb(80, 200, 120), Color.rgb(255, 105, 180)
+    )
+    private val NEON_COLORS = intArrayOf(
+        Color.rgb(255, 20, 147), Color.rgb(0, 255, 255), Color.rgb(57, 255, 20),
+        Color.rgb(191, 64, 255), Color.rgb(255, 255, 51)
+    )
+
+    fun drawBorder(c: Canvas, w: Int, h: Int, e: EditState) {
+        val style = e.borderStyle
+        if (style <= 0) return
+        val t = minOf(w, h) * floatArrayOf(0.008f, 0.018f, 0.035f)[e.borderSize.coerceIn(0, 2)]
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.style = Paint.Style.STROKE
+        when {
+            style in 1..9 -> {
+                p.strokeWidth = t
+                p.color = BORDER_COLORS[style]
+                c.drawRect(RectF(t / 2, t / 2, w - t / 2, h - t / 2), p)
+            }
+            style == 10 -> {
+                p.strokeWidth = t
+                p.shader = SweepGradient(
+                    w / 2f, h / 2f,
+                    intArrayOf(
+                        Color.RED, Color.rgb(255, 152, 0), Color.YELLOW, Color.GREEN,
+                        Color.CYAN, Color.BLUE, Color.MAGENTA, Color.RED
+                    ),
+                    null
+                )
+                c.drawRect(RectF(t / 2, t / 2, w - t / 2, h - t / 2), p)
+            }
+            else -> {
+                val col = NEON_COLORS[(style - 11).coerceIn(0, 4)]
+                val inset = t * 1.3f
+                val r = RectF(inset, inset, w - inset, h - inset)
+                p.color = col
+                p.strokeWidth = t * 1.6f
+                p.maskFilter = BlurMaskFilter(t * 1.2f, BlurMaskFilter.Blur.NORMAL)
+                c.drawRect(r, p)
+                val core = Paint(Paint.ANTI_ALIAS_FLAG)
+                core.style = Paint.Style.STROKE
+                core.strokeWidth = t * 0.5f
+                core.color = Color.rgb(
+                    (Color.red(col) + 255) / 2, (Color.green(col) + 255) / 2, (Color.blue(col) + 255) / 2
+                )
+                c.drawRect(r, core)
+            }
+        }
+    }
+
     fun render(w: Int, h: Int, text: String?, st: SubStyle, e: EditState): Bitmap {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
+        drawBorder(c, w, h, e)
         drawLogo(c, w, h, e)
         if (text != null) drawOn(c, w, h, text, st)
         return b
@@ -143,7 +199,7 @@ class SubOverlay(
     private val edit: EditState
 ) : BitmapOverlay() {
     private val gap: Bitmap =
-        if (edit.logo != null) SubRender.render(w, h, null, style, edit)
+        if (edit.logo != null || edit.borderStyle != 0) SubRender.render(w, h, null, style, edit)
         else Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
     private var curIdx = -2
     private var cur: Bitmap = gap
@@ -199,7 +255,8 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val maxW = MeasureSpec.getSize(wSpec).toFloat()
         val f = frame
-        val ar = if (f != null && f.width > 0) f.height.toFloat() / f.width else 0.5625f
+        val srcAr = if (f != null && f.height > 0) f.width.toFloat() / f.height else 16f / 9f
+        val ar = 1f / edit.outAspect(srcAr)
         val maxH = resources.displayMetrics.heightPixels * 0.36f
         var w = maxW
         var h = w * ar
@@ -210,6 +267,9 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         setMeasuredDimension(w.toInt(), h.toInt())
     }
 
+    private var borderBmp: Bitmap? = null
+    private var borderKey = ""
+
     private fun ensureBase() {
         val f = frame ?: return
         val b0 = base
@@ -217,21 +277,61 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         if (width <= 0 || height <= 0) return
         val vw = width.toFloat()
         val vh = height.toFloat()
+        val srcAr = f.width.toFloat() / f.height
+        val rf = edit.rectFrac(srcAr)
+        val rw = rf[0] * vw
+        val rh = rf[1] * vh
+        val rx = (vw - rw) / 2
+        val ry = (vh - rh) / 2
         val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
-        c.translate(vw * 0.5f, vh * 0.5f)
+        c.drawColor(Color.BLACK)
+        if (edit.fitMode == 1 && (rw < vw - 1 || rh < vh - 1)) {
+            val cf = edit.coverFrac(srcAr)
+            val cw = cf[0] * vw
+            val ch = cf[1] * vh
+            val sw = maxOf(1, (vw / 24).toInt())
+            val sh = maxOf(1, (vh / 24).toInt())
+            val tiny = Bitmap.createScaledBitmap(f, sw, sh, true)
+            val bp = Paint(Paint.FILTER_BITMAP_FLAG)
+            bp.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setScale(0.6f, 0.6f, 0.6f, 1f) })
+            c.save()
+            c.translate((vw - cw) / 2, (vh - ch) / 2)
+            if (edit.flip) {
+                c.translate(cw, 0f)
+                c.scale(-1f, 1f)
+            }
+            c.drawBitmap(tiny, null, RectF(0f, 0f, cw, ch), bp)
+            c.restore()
+        }
+        c.save()
+        c.clipRect(rx, ry, rx + rw, ry + rh)
+        c.translate(rx + rw / 2, ry + rh / 2)
         c.scale(edit.zoom, edit.zoom)
-        c.translate(-edit.panX * vw, -edit.panY * vh)
+        c.translate(-edit.panX * rw, -edit.panY * rh)
         if (edit.flip) {
-            c.translate(vw, 0f)
+            c.translate(rw, 0f)
             c.scale(-1f, 1f)
         }
-        c.drawBitmap(f, null, RectF(0f, 0f, vw, vh), Paint(Paint.FILTER_BITMAP_FLAG))
+        c.drawBitmap(f, null, RectF(0f, 0f, rw, rh), Paint(Paint.FILTER_BITMAP_FLAG))
+        c.restore()
         base = b
         val k = maxOf(2, (edit.blurRadius * width / 2).toInt())
         val small = Bitmap.createScaledBitmap(b, maxOf(1, width / k), maxOf(1, height / k), true)
         blurred = Bitmap.createScaledBitmap(small, width, height, true)
         dirty = false
+    }
+
+    private fun drawBorderCached(canvas: Canvas) {
+        if (edit.borderStyle == 0 || width <= 0) return
+        val key = "$width,$height,${edit.borderStyle},${edit.borderSize}"
+        if (key != borderKey || borderBmp == null) {
+            val bb = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            SubRender.drawBorder(Canvas(bb), width, height, edit)
+            borderBmp = bb
+            borderKey = key
+        }
+        canvas.drawBitmap(borderBmp!!, 0f, 0f, null)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -265,6 +365,7 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
             p.color = Color.BLACK
             canvas.drawRect(r, p)
         }
+        drawBorderCached(canvas)
         SubRender.drawLogo(canvas, width, height, edit)
         SubRender.drawOn(canvas, width, height, sample, style)
     }
