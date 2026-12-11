@@ -99,7 +99,7 @@ class MainActivity : Activity() {
     private var srcSpans: List<Seg>? = null
     private var sampleText = "@@S@@"
     private var isEn = false
-    private val sectionViews = arrayOfNulls<View>(5)
+    private val sectionViews = arrayOfNulls<View>(9)
     private lateinit var scroll: ScrollView
     private fun t(my: String, en: String): String = if (isEn) en else my
     private lateinit var seekBar: SeekBar
@@ -666,7 +666,30 @@ class MainActivity : Activity() {
             targetBtns.add(b)
             row.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
-        targetRow = row
+        val jumpRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(
+            t("ဖောင့်", "Font") to 5,
+            "Ratio" to 6,
+            "Border" to 7,
+            "Flip" to 8
+        ).forEach { (n, idx) ->
+            jumpRow.addView(
+                Button(this).apply {
+                    text = n
+                    textSize = 12f
+                    minWidth = 0
+                    minimumWidth = 0
+                    setBackgroundColor(Color.parseColor("#B3E5FC"))
+                    setOnClickListener { scrollToSection(idx) }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+        targetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(row)
+            addView(jumpRow)
+        }
         paintTargets()
     }
 
@@ -728,7 +751,9 @@ class MainActivity : Activity() {
 
         // ---------- subtitle ----------
         sectionViews[0] = section(layout, t("စာတန်း", "Subtitle"))
-        layout.addView(label(t("ဖောင့်", "Font")))
+        val fontLabel = label(t("ဖောင့်", "Font"))
+        sectionViews[5] = fontLabel
+        layout.addView(fontLabel)
         fontSpinner = Spinner(this)
         layout.addView(fontSpinner)
         val fontRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -824,7 +849,7 @@ class MainActivity : Activity() {
         }
 
         // ---------- ratio + border ----------
-        section(layout, t("ဗီဒီယို Ratio", "Video ratio"))
+        sectionViews[6] = section(layout, t("ဗီဒီယို Ratio", "Video ratio"))
         layout.addView(Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.RATIO_NAMES
@@ -862,7 +887,7 @@ class MainActivity : Activity() {
             }
         })
 
-        section(layout, t("ဗီဒီယို Border", "Video border"))
+        sectionViews[7] = section(layout, t("ဗီဒီယို Border", "Video border"))
         layout.addView(Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.BORDER_NAMES
@@ -918,7 +943,9 @@ class MainActivity : Activity() {
                 preview.invalidateBase()
             }
         })
-        layout.addView(CheckBox(this).apply {
+        val flipBox = CheckBox(this)
+        sectionViews[8] = flipBox
+        layout.addView(flipBox.apply {
             text = t("ဘယ်ညာ ပြောင်းမယ် (Mirror / Flip)", "Mirror / Flip")
             isChecked = edit.flip
             setOnCheckedChangeListener { _, on ->
