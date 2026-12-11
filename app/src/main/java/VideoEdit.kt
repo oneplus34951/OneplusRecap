@@ -45,6 +45,11 @@ class EditState {
     var wmY = 0.06f
     var wmMode = 0
     var wmPeriod = 14f
+    var wmBold = false
+    var wmOutline = true
+    var wmOutlineColor = Color.BLACK
+    var wmBg = 0
+    var wmBgAlpha = 0.6f
 
     fun outAspect(srcAr: Float): Float = if (ratio == 0) srcAr else RATIOS[ratio]
 
@@ -94,6 +99,8 @@ class EditState {
         e.ratio = ratio; e.fitMode = fitMode; e.borderStyle = borderStyle; e.borderSize = borderSize
         e.wmText = wmText; e.wmColor = wmColor; e.wmSize = wmSize; e.wmAlpha = wmAlpha
         e.wmX = wmX; e.wmY = wmY; e.wmMode = wmMode; e.wmPeriod = wmPeriod
+        e.wmBold = wmBold; e.wmOutline = wmOutline; e.wmOutlineColor = wmOutlineColor
+        e.wmBg = wmBg; e.wmBgAlpha = wmBgAlpha
         return e
     }
 

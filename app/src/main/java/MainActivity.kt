@@ -499,6 +499,11 @@ class MainActivity : Activity() {
         edit.wmY = p.getFloat("e_wm_y", 0.06f)
         edit.wmMode = p.getInt("e_wm_mode", 0)
         edit.wmPeriod = p.getFloat("e_wm_period", 14f)
+        edit.wmBold = p.getBoolean("e_wm_bold", false)
+        edit.wmOutline = p.getBoolean("e_wm_outline", true)
+        edit.wmOutlineColor = p.getInt("e_wm_ocolor", Color.BLACK)
+        edit.wmBg = p.getInt("e_wm_bg", 0)
+        edit.wmBgAlpha = p.getFloat("e_wm_bga", 0.6f)
         edit.flip = p.getBoolean("e_flip", false)
         edit.filter = p.getInt("e_filter", 0)
         edit.blurOn = p.getBoolean("e_blur_on", false)
@@ -538,6 +543,11 @@ class MainActivity : Activity() {
             .putFloat("e_wm_y", edit.wmY)
             .putInt("e_wm_mode", edit.wmMode)
             .putFloat("e_wm_period", edit.wmPeriod)
+            .putBoolean("e_wm_bold", edit.wmBold)
+            .putBoolean("e_wm_outline", edit.wmOutline)
+            .putInt("e_wm_ocolor", edit.wmOutlineColor)
+            .putInt("e_wm_bg", edit.wmBg)
+            .putFloat("e_wm_bga", edit.wmBgAlpha)
             .putBoolean("e_flip", edit.flip)
             .putInt("e_filter", edit.filter)
             .putBoolean("e_blur_on", edit.blurOn)
@@ -1002,8 +1012,10 @@ class MainActivity : Activity() {
 
         // ---------- watermark ----------
         sectionViews[4] = section(layout, "Watermark")
-        layout.addView(EditText(this).apply {
+        val wmBox = EditText(this)
+        layout.addView(wmBox.apply {
             hint = t("Watermark စာသား ရိုက်ပါ", "Type the watermark text")
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
             setText(edit.wmText)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
@@ -1016,10 +1028,19 @@ class MainActivity : Activity() {
                         edit.target = 4
                         paintTargets()
                     }
-                    preview.invalidate()
+                    preview.invalidateBase()
                     saveStyle()
                 }
             })
+        })
+        layout.addView(Button(this).apply {
+            text = t("Watermark စာ ဖျက်မယ်", "Clear watermark text")
+            setOnClickListener {
+                wmBox.setText("")
+                edit.wmText = ""
+                preview.invalidateBase()
+                saveStyle()
+            }
         })
         layout.addView(label(t("Watermark အရောင်", "Watermark color")))
         layout.addView(swatchRow(colors10, { edit.wmColor }) { edit.wmColor = it })
@@ -1039,6 +1060,47 @@ class MainActivity : Activity() {
                 override fun onNothingSelected(p: AdapterView<*>?) {}
             }
         })
+        layout.addView(CheckBox(this).apply {
+            text = t("စာလုံးမည်း (Bold)", "Bold text")
+            isChecked = edit.wmBold
+            setOnCheckedChangeListener { _, on ->
+                edit.wmBold = on
+                preview.invalidateBase()
+                saveStyle()
+            }
+        })
+        layout.addView(CheckBox(this).apply {
+            text = t("စာလုံးအနား (Outline)", "Text outline")
+            isChecked = edit.wmOutline
+            setOnCheckedChangeListener { _, on ->
+                edit.wmOutline = on
+                preview.invalidateBase()
+                saveStyle()
+            }
+        })
+        layout.addView(label(t("Watermark Outline အရောင်", "Watermark outline color")))
+        layout.addView(swatchRow(colors10, { edit.wmOutlineColor }) { edit.wmOutlineColor = it })
+        layout.addView(label(t("Watermark နောက်ခံအရောင်", "Watermark background")))
+        val bgNames = listOf(t("မထား", "None"), t("အဖြူ", "White"), t("အနက်", "Black"), t("အနီ", "Red"),
+            t("အပြာ", "Blue"), t("အဝါ", "Yellow"), t("ပန်း", "Pink"), t("ခရမ်း", "Purple"))
+        val bgCols = listOf(0, Color.WHITE, Color.BLACK, Color.RED, Color.BLUE, Color.YELLOW,
+            Color.parseColor("#FF69B4"), Color.parseColor("#9C27B0"))
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, bgNames)
+            setSelection(bgCols.indexOf(edit.wmBg).coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.wmBg = bgCols[pos]
+                    preview.invalidateBase()
+                    saveStyle()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        addSeek(layout, t("နောက်ခံ Opacity", "Background opacity"), 100, { (edit.wmBgAlpha * 100).toInt() }, { "$it%" }) {
+            edit.wmBgAlpha = it / 100f
+        }
         addSeek(layout, t("Watermark အရွယ်", "Watermark size"), 100, { ((edit.wmSize - 0.015f) / 0.00105f).toInt() }, { "$it" }) {
             edit.wmSize = 0.015f + it * 0.00105f
         }

@@ -186,7 +186,8 @@ object SubRender {
         if (text.isBlank()) return null
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
         tp.textSize = e.wmSize * w
-        tp.typeface = tf ?: Typeface.DEFAULT
+        val baseTf = tf ?: Typeface.DEFAULT
+        tp.typeface = if (e.wmBold) Typeface.create(baseTf, Typeface.BOLD) else baseTf
         tp.color = e.wmColor
         val wrapW = (w * 0.9f).toInt().coerceAtLeast(10)
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, tp, wrapW)
@@ -211,18 +212,26 @@ object SubRender {
     fun drawWatermark(c: Canvas, w: Int, h: Int, e: EditState, t: Double, animate: Boolean, tf: Typeface?) {
         val i = wmMeasure(w, h, e, t, animate, tf) ?: return
         val alpha = (e.wmAlpha * 255).toInt().coerceIn(0, 255)
+        if (e.wmBg != 0) {
+            val bp = Paint(Paint.ANTI_ALIAS_FLAG)
+            bp.color = e.wmBg
+            bp.alpha = (e.wmBgAlpha * e.wmAlpha * 255).toInt().coerceIn(0, 255)
+            c.drawRoundRect(RectF(i.left, i.top, i.left + i.rw, i.top + i.rh), i.pad, i.pad, bp)
+        }
         c.save()
         c.translate(i.left + i.rw / 2 - i.wrapW / 2f, i.top + i.pad)
-        val op = TextPaint(i.tp)
-        op.style = Paint.Style.STROKE
-        op.strokeWidth = i.tp.textSize * 0.12f
-        op.strokeJoin = Paint.Join.ROUND
-        op.color = Color.BLACK
-        op.alpha = alpha
-        StaticLayout.Builder.obtain(e.wmText, 0, e.wmText.length, op, i.wrapW)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .build()
-            .draw(c)
+        if (e.wmOutline) {
+            val op = TextPaint(i.tp)
+            op.style = Paint.Style.STROKE
+            op.strokeWidth = i.tp.textSize * 0.12f
+            op.strokeJoin = Paint.Join.ROUND
+            op.color = e.wmOutlineColor
+            op.alpha = alpha
+            StaticLayout.Builder.obtain(e.wmText, 0, e.wmText.length, op, i.wrapW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .build()
+                .draw(c)
+        }
         i.tp.alpha = alpha
         i.layout.draw(c)
         c.restore()
