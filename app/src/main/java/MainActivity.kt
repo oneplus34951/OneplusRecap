@@ -17,10 +17,17 @@ import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.graphics.BitmapFactory
 import android.widget.AdapterView
 import android.widget.CheckBox
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
 import android.widget.ArrayAdapter
 import android.widget.HorizontalScrollView
 import android.widget.Spinner
@@ -72,6 +79,17 @@ class MainActivity : Activity() {
     private val saveSrtCode = 1005
     private val fontCode = 1006
     private val logoCode = 1007
+    private val themeCode = 1009
+    private lateinit var bgImage: ImageView
+    private lateinit var dimView: View
+    private var themeBitmap: Bitmap? = null
+    private var themeDim = 0.55f
+    private var glassIdx = 0
+    private val glassTints = intArrayOf(
+        0xFF3F51B5.toInt(), 0xFFE53935.toInt(), 0xFF00897B.toInt(), 0xFFFFB300.toInt(),
+        0, 0xFF8E24AA.toInt(), 0
+    )
+    private val ORANGE = 0xFFFF9800.toInt()
     private val srtImportCode = 1008
     private val edit = EditState()
     private val syncers = ArrayList<() -> Unit>()
@@ -110,11 +128,107 @@ class MainActivity : Activity() {
     private var voiceSpeed = 1.0
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         super.onCreate(savedInstanceState)
+        themeDim = prefs.getFloat("theme_dim", 0.55f)
+        themeBitmap = loadThemeBitmap()
         isEn = prefs.getString("lang", "my") == "en"
         EditState.en = isEn
         loadStyle()
         buildUi(true)
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun mix(c: Int, other: Int, f: Float): Int {
+        val r = (Color.red(c) * (1 - f) + Color.red(other) * f).toInt()
+        val g = (Color.green(c) * (1 - f) + Color.green(other) * f).toInt()
+        val b = (Color.blue(c) * (1 - f) + Color.blue(other) * f).toInt()
+        return Color.rgb(r, g, b)
+    }
+
+    private fun glassDrawable(tint: Int): Drawable {
+        val r = dp(22).toFloat()
+        val base = GradientDrawable().apply {
+            cornerRadius = r
+            if (tint == 0) {
+                setColor(0x33FFFFFF)
+            } else {
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = dp(110).toFloat()
+                setGradientCenter(0.3f, 0.25f)
+                colors = intArrayOf(mix(tint, Color.WHITE, 0.35f), tint, mix(tint, Color.BLACK, 0.3f))
+            }
+            setStroke(dp(1), 0x99FFFFFF.toInt())
+        }
+        val shine = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0x88FFFFFF.toInt(), 0x00FFFFFF, 0x00FFFFFF)
+        ).apply { cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+        val layers = LayerDrawable(arrayOf<Drawable>(base, shine))
+        layers.setLayerInset(1, dp(7), dp(3), dp(7), dp(14))
+        return RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), layers, null)
+    }
+
+    private fun glassBtn(b: Button, tint: Int, pad: Boolean = true) {
+        b.background = glassDrawable(tint)
+        b.setTextColor(Color.WHITE)
+        b.isAllCaps = false
+        b.stateListAnimator = null
+        b.setTypeface(null, Typeface.BOLD)
+        if (pad) b.setPadding(dp(14), dp(8), dp(14), dp(8))
+        b.tag = "g"
+    }
+
+    private fun applyGlass(v: View) {
+        if (v is Button) {
+            if (v.tag != "g") glassBtn(v, glassTints[glassIdx++ % glassTints.size])
+        } else if (v is EditText) {
+            v.background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(0x40FFFFFF)
+                setStroke(dp(1), 0x66FFFFFF)
+            }
+            v.setTextColor(Color.WHITE)
+            v.setHintTextColor(0xAAFFFFFF.toInt())
+            v.setPadding(dp(10), dp(8), dp(10), dp(8))
+        } else if (v is ViewGroup) {
+            for (i in 0 until v.childCount) applyGlass(v.getChildAt(i))
+        }
+    }
+
+    private fun loadThemeBitmap(): Bitmap? = try {
+        val f = File(filesDir, "theme_bg.jpg")
+        if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+    } catch (e: Throwable) {
+        null
+    }
+
+    private fun applyTheme() {
+        val bmp = themeBitmap
+        if (bmp != null) {
+            bgImage.setImageBitmap(bmp)
+        } else {
+            bgImage.setImageDrawable(
+                GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(0xFF0F1B2D.toInt(), 0xFF2A1740.toInt())
+                )
+            )
+        }
+        applyDim()
+    }
+
+    private fun applyDim() {
+        dimView.setBackgroundColor(Color.argb((themeDim * 255).toInt(), 0, 0, 0))
+    }
+
+    private fun pickThemeImage() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        startActivityForResult(i, themeCode)
     }
 
     private fun setLang(en: Boolean) {
@@ -131,6 +245,7 @@ class MainActivity : Activity() {
         val prevFrame = if (::preview.isInitialized) preview.frame else null
         targetBtns.clear()
         syncers.clear()
+        glassIdx = 0
         if (sampleText == "@@S@@" || sampleText == t("စာတန်း နမူနာ", "Sample subtitle") || sampleText == "Sample subtitle") {
             sampleText = t(t("စာတန်း နမူနာ", "Sample subtitle"), "Sample subtitle")
         }
@@ -233,6 +348,7 @@ class MainActivity : Activity() {
         }
         val mergeBtn = Button(this).apply {
             text = t("ဗီဒီယိုနဲ့ ပေါင်းမယ် (စာတန်း၊ blur၊ logo၊ border) အကုန်ပါ", "Merge with video (subtitles, blur, logo, border, everything)")
+            glassBtn(this, 0xFFE53935.toInt())
             setOnClickListener { burnVideo() }
         }
         status = TextView(this).apply {
@@ -275,6 +391,17 @@ class MainActivity : Activity() {
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
+        topRow.addView(Button(this).apply {
+            text = "🎨"
+            textSize = 11f
+            minHeight = 0
+            minimumHeight = 0
+            minWidth = 0
+            minimumWidth = 0
+            glassBtn(this, 0xFF8E24AA.toInt(), false)
+            setPadding(24, 4, 24, 4)
+            setOnClickListener { pickThemeImage() }
+        })
         listOf("မြန်မာ" to false, "English" to true).forEach { (name, en) ->
             topRow.addView(Button(this).apply {
                 text = name
@@ -283,8 +410,8 @@ class MainActivity : Activity() {
                 minimumHeight = 0
                 minWidth = 0
                 minimumWidth = 0
+                glassBtn(this, if (isEn == en) ORANGE else 0, false)
                 setPadding(24, 4, 24, 4)
-                setBackgroundColor(if (isEn == en) Color.parseColor("#FF9800") else Color.LTGRAY)
                 setOnClickListener { if (isEn != en) setLang(en) }
             })
         }
@@ -296,7 +423,17 @@ class MainActivity : Activity() {
         scroll = ScrollView(this)
         scroll.addView(layout)
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(root)
+        val frame = FrameLayout(this)
+        bgImage = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        dimView = View(this)
+        val fill = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        frame.addView(bgImage, fill)
+        frame.addView(dimView, FrameLayout.LayoutParams(fill))
+        frame.addView(root, FrameLayout.LayoutParams(fill))
+        setContentView(frame)
+        applyTheme()
+        status.setBackgroundColor(0x66000000)
+        applyGlass(root)
 
         input.setText(prevInput)
         if (prevVideoInfo != null && videoUri != null) videoInfo.text = prevVideoInfo
@@ -689,7 +826,7 @@ class MainActivity : Activity() {
                     textSize = 12f
                     minWidth = 0
                     minimumWidth = 0
-                    setBackgroundColor(Color.parseColor("#B3E5FC"))
+                    glassBtn(this, 0xFF039BE5.toInt(), false)
                     setOnClickListener { scrollToSection(idx) }
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -710,7 +847,7 @@ class MainActivity : Activity() {
 
     private fun paintTargets() {
         targetBtns.forEachIndexed { i, b ->
-            b.setBackgroundColor(if (i == edit.target) Color.parseColor("#FF9800") else Color.LTGRAY)
+            glassBtn(b, if (i == edit.target) ORANGE else 0, false)
         }
     }
 
@@ -917,7 +1054,7 @@ class MainActivity : Activity() {
         val sizeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun paintSizes() {
             sizeBtns.forEachIndexed { i, b ->
-                b.setBackgroundColor(if (i == edit.borderSize) Color.parseColor("#FF9800") else Color.LTGRAY)
+                glassBtn(b, if (i == edit.borderSize) ORANGE else 0, false)
             }
         }
         listOf(t("အသေး", "Small"), t("အလတ်", "Medium"), t("အကြီး", "Large")).forEachIndexed { i, n ->
@@ -1109,6 +1246,27 @@ class MainActivity : Activity() {
         }
         addSeek(layout, t("Animation မြန်နှုန်း", "Animation speed"), 100, { ((30f - edit.wmPeriod) / 0.26f).toInt() }, { "$it" }) {
             edit.wmPeriod = 30f - it * 0.26f
+        }
+
+        // ---------- theme ----------
+        section(layout, "Theme")
+        layout.addView(Button(this).apply {
+            text = t("Theme ပုံ ရွေးမယ် (gallery)", "Choose theme image (gallery)")
+            setOnClickListener { pickThemeImage() }
+        })
+        layout.addView(Button(this).apply {
+            text = t("Theme ပုံ ဖျက်မယ် (မူလအတိုင်း)", "Remove theme image (default)")
+            setOnClickListener {
+                File(filesDir, "theme_bg.jpg").delete()
+                themeBitmap = null
+                applyTheme()
+                status.text = t("Theme ပုံ ဖျက်ပြီးပါပြီ ✅", "Theme image removed ✅")
+            }
+        })
+        addSeek(layout, t("နောက်ခံ အမှောင်", "Background dim"), 90, { (themeDim * 100).toInt() }, { "$it%" }) {
+            themeDim = it / 100f
+            prefs.edit().putFloat("theme_dim", themeDim).apply()
+            applyDim()
         }
     }
 
@@ -1576,6 +1734,24 @@ class MainActivity : Activity() {
                 }
             } catch (e: Throwable) {
                 status.text = t("SRT မဖတ်နိုင်ပါ ❌ ${e.message}", "Can't read the SRT ❌ ${e.message}")
+            }
+        }
+        if (requestCode == themeCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, opts) }
+                var sample = 1
+                while (maxOf(opts.outWidth, opts.outHeight) / sample > 1600) sample *= 2
+                val bmp = contentResolver.openInputStream(uri)!!.use {
+                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+                }!!
+                File(filesDir, "theme_bg.jpg").outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                themeBitmap = bmp
+                applyTheme()
+                status.text = t("Theme ပုံ ထည့်ပြီးပါပြီ ✅", "Theme image set ✅")
+            } catch (e: Throwable) {
+                status.text = t("Theme ပုံ မဖတ်နိုင်ပါ ❌ ${e.message}", "Can't read the theme image ❌ ${e.message}")
             }
         }
         if (requestCode == logoCode && resultCode == RESULT_OK) {
