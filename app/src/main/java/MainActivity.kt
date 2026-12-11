@@ -70,6 +70,7 @@ class MainActivity : Activity() {
     private val saveSrtCode = 1005
     private val fontCode = 1006
     private val logoCode = 1007
+    private val srtImportCode = 1008
     private val edit = EditState()
     private val syncers = ArrayList<() -> Unit>()
     private lateinit var targetRow: View
@@ -172,8 +173,26 @@ class MainActivity : Activity() {
             setOnClickListener { speak() }
         }
         val srtBtn = Button(this).apply {
-            text = "စာတန်း (SRT) သိမ်းမယ်"
+            text = "SRT သိမ်းမယ်"
             setOnClickListener { saveSrt() }
+        }
+        val clearJsonBtn = Button(this).apply {
+            text = "JSON ဖျက်မယ်"
+            setOnClickListener { clearJson() }
+        }
+        val srtAddBtn = Button(this).apply {
+            text = "SRT ထည့်မယ်"
+            setOnClickListener {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                startActivityForResult(i, srtImportCode)
+            }
+        }
+        val srtDelBtn = Button(this).apply {
+            text = "SRT ဖျက်မယ်"
+            setOnClickListener { deleteSrt() }
         }
         val listenBtn = Button(this).apply {
             text = "နားထောင်မယ် / ရပ်မယ်"
@@ -184,7 +203,7 @@ class MainActivity : Activity() {
             setOnClickListener { saveAudio() }
         }
         val mergeBtn = Button(this).apply {
-            text = "ဗီဒီယိုနဲ့ ပေါင်းမယ် (စာတန်း/Ratio/Border/Logo အကုန်ပါ)"
+            text = "ဗီဒီယိုနဲ့ ပေါင်းမယ် (စာတန်း၊ blur၊ logo၊ border) အကုန်ပါ"
             setOnClickListener { burnVideo() }
         }
         status = TextView(this).apply {
@@ -199,7 +218,7 @@ class MainActivity : Activity() {
             setOnClickListener { clearVideo() }
         })
         layout.addView(input)
-        layout.addView(parseBtn)
+        layout.addView(rowOf(parseBtn, clearJsonBtn))
         layout.addView(modelBtn)
         layout.addView(speedLabel)
         layout.addView(speedBar)
@@ -208,7 +227,7 @@ class MainActivity : Activity() {
         layout.addView(speakBtn)
         layout.addView(listenBtn)
         layout.addView(saveBtn)
-        layout.addView(srtBtn)
+        layout.addView(rowOf(srtAddBtn, srtBtn, srtDelBtn))
         layout.addView(mergeBtn)
         loadStyle()
         createPreview()
@@ -866,16 +885,6 @@ class MainActivity : Activity() {
         addSeek(layout, "Logo Opacity", 100, { (edit.logoAlpha * 100).toInt() }, { "$it%" }) {
             edit.logoAlpha = it / 100f
         }
-
-        section(layout, "ထုတ်ရန်")
-        layout.addView(Button(this).apply {
-            text = "ပြင်ဆင်ပြီး ဗီဒီယို ထုတ်မယ်"
-            setOnClickListener { burnVideo() }
-        })
-        layout.addView(Button(this).apply {
-            text = "မြန်မြန် ပေါင်းမယ် (အသံပဲ ထည့်မယ်၊ စာတန်း/Ratio/Border/Logo မပါ)"
-            setOnClickListener { mergeVideo() }
-        })
     }
 
     private fun buildPlayRow(): View {
@@ -1161,6 +1170,63 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun rowOf(vararg bs: Button): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bs.forEach {
+            it.textSize = 13f
+            row.addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        return row
+    }
+
+    private fun clearJson() {
+        if (busy) {
+            status.text = "အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ"
+            return
+        }
+        input.setText("")
+        sampleText = "စာတန်း နမူနာ"
+        preview.sample = sampleText
+        preview.invalidate()
+        status.text = "JSON ဖျက်ပြီးပါပြီ ✅"
+    }
+
+    private fun deleteSrt() {
+        if (busy) {
+            status.text = "အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ"
+            return
+        }
+        File(filesDir, "recap.srt").delete()
+        File(filesDir, "recap_spans.json").delete()
+        srcSpans = null
+        preview.sample = sampleText
+        preview.invalidate()
+        status.text = "SRT / စာတန်း ဖျက်ပြီးပါပြီ ✅ (အသံဖိုင်ကို မဖျက်ပါဘူး)"
+    }
+
+    private fun parseSrt(raw: String): JSONArray {
+        val arr = JSONArray()
+        val tre = Regex("(\\d+):(\\d+):(\\d+)[,.](\\d+)\\s*-->\\s*(\\d+):(\\d+):(\\d+)[,.](\\d+)")
+        val blocks = raw.replace("\uFEFF", "").replace("\r", "").trim().split(Regex("\n\\s*\n"))
+        for (b in blocks) {
+            val lines = b.split("\n")
+            val idx = lines.indexOfFirst { tre.containsMatchIn(it) }
+            if (idx < 0) continue
+            val g = tre.find(lines[idx])!!.groupValues
+            fun sec(h: String, m: String, s: String, ms: String) =
+                h.toInt() * 3600.0 + m.toInt() * 60 + s.toInt() + ("0.$ms").toDouble()
+            val text = lines.drop(idx + 1).joinToString(" ") { it.trim() }.trim()
+            if (text.isEmpty()) continue
+            arr.put(
+                JSONObject()
+                    .put("start", sec(g[1], g[2], g[3], g[4]))
+                    .put("end", sec(g[5], g[6], g[7], g[8]))
+                    .put("text", text)
+            )
+        }
+        return arr
+    }
+
     private fun saveToGallery(src: File): String {
         val name = "recap_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
         val values = ContentValues().apply {
@@ -1267,6 +1333,24 @@ class MainActivity : Activity() {
                 engine = null
                 contentResolver.openInputStream(uri)!!.use { TtsEngine.install(it, modelDir()) }
                 "Model ထည့်ပြီးပါပြီ ✅"
+            }
+        }
+        if (requestCode == srtImportCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                val raw = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+                val arr = parseSrt(raw)
+                if (arr.length() == 0) {
+                    status.text = "SRT ထဲမှာ စာတန်း မတွေ့ပါ ❌ (.srt ဖိုင်ကို ရွေးပါ)"
+                } else {
+                    input.setText(arr.toString(2))
+                    sampleText = arr.getJSONObject(0).getString("text")
+                    preview.sample = sampleText
+                    preview.invalidate()
+                    status.text = "SRT ထည့်ပြီးပါပြီ ✅ အပိုင်း ${arr.length()} ခု\nကိုယ့်အသံနဲ့ ဖတ်မယ် ကို နှိပ်ပါ"
+                }
+            } catch (e: Throwable) {
+                status.text = "SRT မဖတ်နိုင်ပါ ❌ ${e.message}"
             }
         }
         if (requestCode == logoCode && resultCode == RESULT_OK) {
