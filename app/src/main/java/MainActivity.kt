@@ -184,8 +184,8 @@ class MainActivity : Activity() {
             setOnClickListener { saveAudio() }
         }
         val mergeBtn = Button(this).apply {
-            text = "ဗီဒီယိုနဲ့ ပေါင်းမယ်"
-            setOnClickListener { mergeVideo() }
+            text = "ဗီဒီယိုနဲ့ ပေါင်းမယ် (စာတန်း/Ratio/Border/Logo အကုန်ပါ)"
+            setOnClickListener { burnVideo() }
         }
         status = TextView(this).apply {
             text = "Model စစ်နေသည်..."
@@ -872,6 +872,10 @@ class MainActivity : Activity() {
             text = "ပြင်ဆင်ပြီး ဗီဒီယို ထုတ်မယ်"
             setOnClickListener { burnVideo() }
         })
+        layout.addView(Button(this).apply {
+            text = "မြန်မြန် ပေါင်းမယ် (အသံပဲ ထည့်မယ်၊ စာတန်း/Ratio/Border/Logo မပါ)"
+            setOnClickListener { mergeVideo() }
+        })
     }
 
     private fun buildPlayRow(): View {
@@ -1153,7 +1157,7 @@ class MainActivity : Activity() {
             out.delete()
             val used = getSharedPreferences("recap", 0).getFloat("speed", 1f).toDouble()
             VideoMerger.merge(this, uri, audioFile(), out, used)
-            finishExport(out, "ပေါင်းပြီးပါပြီ ✅")
+            finishExport(out, "အသံပဲ ပေါင်းပြီးပါပြီ ✅ (ပြင်ဆင်မှု မပါ)")
         }
     }
 
