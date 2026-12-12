@@ -118,6 +118,8 @@ class MainActivity : Activity() {
     private var sampleText = "@@S@@"
     private var isEn = false
     private var promptLang = 0
+    private var narr = 0
+    private val enLocales = listOf(java.util.Locale.US, java.util.Locale.UK, java.util.Locale("en", "IN"))
     private val sectionViews = arrayOfNulls<View>(9)
     private lateinit var scroll: ScrollView
     private fun t(my: String, en: String): String = if (isEn) en else my
@@ -132,6 +134,7 @@ class MainActivity : Activity() {
         setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         super.onCreate(savedInstanceState)
         themeDim = prefs.getFloat("theme_dim", 0.55f)
+        narr = prefs.getInt("narr", 0).coerceIn(0, 3)
         themeBitmap = loadThemeBitmap()
         isEn = prefs.getString("lang", "my") == "en"
         EditState.en = isEn
@@ -146,23 +149,37 @@ class MainActivity : Activity() {
         } else {
             "The spoken language is mainly " + names[lang] + " (other languages may appear briefly)."
         }
+        val english = narr != 0
+        val outLang = if (english) "English" else "Burmese"
+        val styleLine = if (english) {
+            "Write an English recap narration of the whole video, in natural spoken English that sounds good when read aloud by a text-to-speech voice. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
+        } else {
+            "Write a Burmese recap narration of the whole video, in natural spoken Burmese that sounds good when read aloud. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
+        }
+        val lenLine = if (english) {
+            "Write only as many words as can be read aloud within the segment time (about 2 to 3 English words per second). Short sentences are better than long ones."
+        } else {
+            "Write only as much Burmese text as can be read aloud within the segment time. Short sentences are better than long ones."
+        }
+        val sample = if (english) "English text" else "မြန်မာစာသား"
         return """You are a video recap narrator. Watch this video and listen carefully to its audio.
 
 $langLine Use the speech as the main source. Use on-screen text only when nothing is spoken.
 
-Write a Burmese recap narration of the whole video, in natural spoken Burmese that sounds good when read aloud. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear.
+$styleLine
 
 Rules:
 - Split the narration into segments that follow the scenes of the video.
 - Each segment is 5 to 12 seconds long.
 - "start" and "end" are numbers in seconds (for example 12.5). Segments must not overlap and must follow in order.
-- Write only as much Burmese text as can be read aloud within the segment time. Short sentences are better than long ones.
+- $lenLine
+- The "text" of every segment must be in $outLang only.
 - Output only a JSON array. No explanations, no markdown, no code fences.
 
 Format:
 [
-{"start": 0.0, "end": 8.0, "text": "မြန်မာစာသား"},
-{"start": 8.0, "end": 18.5, "text": "မြန်မာစာသား"}
+{"start": 0.0, "end": 8.0, "text": "$sample"},
+{"start": 8.0, "end": 18.5, "text": "$sample"}
 ]"""
     }
 
@@ -390,6 +407,27 @@ Format:
             text = t("ဗီဒီယို ဖယ်မယ်", "Remove video")
             setOnClickListener { clearVideo() }
         })
+        layout.addView(label(t("အသံ + စာတန်း ဘာသာစကား (ထွက်ရှိမယ့်)", "Narration + subtitle language (output)")))
+        val narrNames = listOf(
+            t("မြန်မာ (ကိုယ့်အသံ)", "Myanmar (my own voice)"),
+            t("English US (ဖုန်း TTS)", "English US (phone TTS)"),
+            t("English UK (ဖုန်း TTS)", "English UK (phone TTS)"),
+            t("English India (ဖုန်း TTS)", "English India (phone TTS)")
+        )
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, narrNames)
+            setSelection(narr)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    narr = pos
+                    prefs.edit().putInt("narr", pos).apply()
+                    speakBtn.text = speakLabel()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        speakBtn.text = speakLabel()
         layout.addView(label(t("Gemini Prompt (ဗီဒီယိုဘာသာစကား)", "Gemini prompt (video language)")))
         val promptLangs = listOf(
             t("အလိုအလျောက် သိမယ် (အကုန်)", "Auto detect (all)"),
@@ -536,7 +574,66 @@ Format:
         startActivityForResult(intent, modelCode)
     }
 
+    private fun speakLabel() = if (narr == 0) t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
+    else t("English နဲ့ ဖတ်မယ်", "Read in English")
+
+    private fun speakEnglish() {
+        stopPlayer()
+        val now = speed
+        val rate = voiceSpeed.toFloat()
+        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
+        val raw = cleanInput()
+        val text = if (raw.isEmpty()) "Hello. This is a test of the English narration." else textToRead()
+        val loc = enLocales[(narr - 1).coerceIn(0, enLocales.size - 1)]
+        runJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
+            val began = System.currentTimeMillis()
+            val e = EnglishTts(this, loc)
+            try {
+                if (e.state == 1) {
+                    throw IllegalStateException(
+                        t(
+                            "ဖုန်းမှာ Text-to-speech engine စတင်မရပါ။ Settings → Text-to-speech ထဲမှာ Google TTS ကို ရွေးပါ",
+                            "The phone's text-to-speech engine could not start. Choose Google TTS in Settings → Text-to-speech"
+                        )
+                    )
+                }
+                if (e.state == 2) {
+                    throw IllegalStateException(
+                        t(
+                            "ဒီ English အသံ ဖုန်းထဲ မရှိသေးပါ။ Settings → Text-to-speech → Google TTS → Install voice data မှာ English ကို download လုပ်ပါ",
+                            "This English voice is not installed. In Settings → Text-to-speech → Google TTS → Install voice data, download English"
+                        )
+                    )
+                }
+                val progress = { i: Int, n: Int ->
+                    runOnUiThread { status.text = t("အသံထုတ်နေသည်... $i/$n", "Generating voice... $i/$n") }
+                }
+                if (segs != null) {
+                    val spans = e.synthesizeTimeline(segs, audioFile(), rate, progress)
+                    File(filesDir, "recap.srt").writeText(toSrt(spans))
+                    val js = JSONArray()
+                    spans.forEach { js.put(JSONObject().put("s", it.start).put("e", it.end).put("t", it.text)) }
+                    File(filesDir, "recap_spans.json").writeText(js.toString())
+                    srcSpans = null
+                    getSharedPreferences("recap", 0).edit().putFloat("speed", now.toFloat()).apply()
+                } else {
+                    File(filesDir, "recap.srt").delete()
+                    File(filesDir, "recap_spans.json").delete()
+                    e.synthesize(text, audioFile(), rate, progress)
+                    getSharedPreferences("recap", 0).edit().putFloat("speed", 1f).apply()
+                }
+            } finally {
+                e.close()
+            }
+            t("ပြီးပါပြီ ✅ (${(System.currentTimeMillis() - began) / 1000} စက္ကန့်)", "Done ✅ (${(System.currentTimeMillis() - began) / 1000} s)")
+        }
+    }
+
     private fun speak() {
+        if (narr != 0) {
+            speakEnglish()
+            return
+        }
         if (!TtsEngine.isInstalled(modelDir())) {
             status.text = t("tts_onnx.zip ကို အရင်ရွေးပါ", "Choose tts_onnx.zip first")
             return

@@ -1,0 +1,211 @@
+import android.content.Context
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+// ဖုန်းထဲက Text-to-Speech engine (Google TTS) နဲ့ English narration ထုတ်ခြင်း။
+// ကိုယ့်အသံ model မလိုပါဘူး။ အသံထုတ်ပုံစံ (timeline) က မြန်မာ engine နဲ့ အတူတူပါပဲ။
+class EnglishTts(context: Context, locale: Locale) {
+    private val rate = 44100
+    private var tts: TextToSpeech? = null
+
+    // 0 = အဆင်သင့်၊ 1 = TTS engine မရှိ/စတင်မရ၊ 2 = ဒီ English voice data မရှိသေး
+    var state = 0
+        private set
+
+    @Volatile
+    private var waiting: CountDownLatch? = null
+
+    @Volatile
+    private var failed = false
+
+    init {
+        val ready = CountDownLatch(1)
+        var ok = false
+        tts = TextToSpeech(context.applicationContext) { st ->
+            ok = st == TextToSpeech.SUCCESS
+            ready.countDown()
+        }
+        ready.await(15, TimeUnit.SECONDS)
+        val engine = tts
+        if (!ok || engine == null) {
+            state = 1
+        } else {
+            val r = engine.setLanguage(locale)
+            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) state = 2
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+
+                override fun onDone(utteranceId: String?) {
+                    waiting?.countDown()
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    failed = true
+                    waiting?.countDown()
+                }
+            })
+        }
+    }
+
+    // စာတစ်ကြောင်းကို အသံထုတ်ပြီး mono float (44100 Hz) ပြန်ပေးသည်
+    private fun speak(text: String, speechRate: Float): FloatArray {
+        val engine = tts ?: throw IllegalStateException("TTS မစတင်ရသေးပါ")
+        val file = File.createTempFile("entts", ".wav")
+        try {
+            val latch = CountDownLatch(1)
+            waiting = latch
+            failed = false
+            engine.setSpeechRate(speechRate.coerceIn(0.3f, 3.0f))
+            val r = engine.synthesizeToFile(text, Bundle(), file, "u" + System.nanoTime())
+            if (r != TextToSpeech.SUCCESS) throw IllegalStateException("synthesizeToFile failed")
+            if (!latch.await(90, TimeUnit.SECONDS)) throw IllegalStateException("TTS timeout")
+            if (failed) throw IllegalStateException("TTS error")
+            return readWav(file)
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun readWav(f: File): FloatArray {
+        val b = f.readBytes()
+        if (b.size < 44) return FloatArray(0)
+        val bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
+        var pos = 12
+        var channels = 1
+        var srcRate = 22050
+        var bits = 16
+        var dataStart = -1
+        var dataLen = 0
+        while (pos + 8 <= b.size) {
+            val id = String(b, pos, 4, Charsets.US_ASCII)
+            val size = bb.getInt(pos + 4)
+            if (id == "fmt ") {
+                channels = bb.getShort(pos + 10).toInt().coerceAtLeast(1)
+                srcRate = bb.getInt(pos + 12)
+                bits = bb.getShort(pos + 22).toInt()
+            } else if (id == "data") {
+                dataStart = pos + 8
+                dataLen = if (size < 0 || dataStart + size > b.size) b.size - dataStart else size
+                break
+            }
+            if (size < 0) break
+            pos += 8 + size + (size and 1)
+        }
+        if (dataStart < 0 || bits != 16) return FloatArray(0)
+        val frames = dataLen / (2 * channels)
+        val mono = FloatArray(frames)
+        for (i in 0 until frames) {
+            var sum = 0f
+            for (c in 0 until channels) sum += bb.getShort(dataStart + (i * channels + c) * 2) / 32768f
+            mono[i] = sum / channels
+        }
+        if (srcRate == rate || frames == 0) return mono
+        val outLen = (frames.toLong() * rate / srcRate).toInt()
+        val out = FloatArray(outLen)
+        val step = srcRate.toDouble() / rate
+        for (i in 0 until outLen) {
+            val p = i * step
+            val k = p.toInt().coerceAtMost(frames - 1)
+            val k2 = (k + 1).coerceAtMost(frames - 1)
+            val fr = (p - k).toFloat()
+            out[i] = mono[k] * (1 - fr) + mono[k2] * fr
+        }
+        return out
+    }
+
+    private fun header(size: Int): ByteArray {
+        val head = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        head.put("RIFF".toByteArray()).putInt(36 + size).put("WAVEfmt ".toByteArray())
+        head.putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2)
+        head.putShort(2).putShort(16).put("data".toByteArray()).putInt(size)
+        return head.array()
+    }
+
+    private fun toPcm(a: FloatArray): ByteArray {
+        val buf = ByteBuffer.allocate(a.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (s in a) buf.putShort((s.coerceIn(-1f, 1f) * 32767).toInt().toShort())
+        return buf.array()
+    }
+
+    // စာအပြည့်ကို ဆက်တိုက်ထုတ်ခြင်း (JSON မပါလျှင်)
+    fun synthesize(text: String, out: File, speechRate: Float, progress: (Int, Int) -> Unit) {
+        val parts = text.split(Regex("\n+")).map { it.trim() }.filter { it.isNotEmpty() }
+        val chunks = ArrayList<FloatArray>()
+        for ((i, p) in parts.withIndex()) {
+            progress(i + 1, parts.size)
+            chunks.add(speak(p, speechRate))
+        }
+        val total = chunks.sumOf { it.size }
+        RandomAccessFile(out, "rw").use { f ->
+            f.setLength(0)
+            f.write(header(total * 2))
+            chunks.forEach { f.write(toPcm(it)) }
+        }
+    }
+
+    // JSON ရဲ့ start/end အချိန်အတိုင်း အသံကို နေရာချထုတ်ခြင်း
+    fun synthesizeTimeline(segs: List<Seg>, out: File, speechRate: Float, progress: (Int, Int) -> Unit): List<Seg> {
+        require(segs.isNotEmpty()) { "No segments" }
+        val spans = ArrayList<Seg>()
+        RandomAccessFile(out, "rw").use { f ->
+            f.setLength(0)
+            f.write(ByteArray(44))
+            var written = 0L
+
+            fun silence(samples: Long) {
+                var left = samples * 2
+                val zeros = ByteArray(65536)
+                while (left > 0) {
+                    val k = minOf(left, zeros.size.toLong()).toInt()
+                    f.write(zeros, 0, k)
+                    left -= k
+                }
+            }
+
+            for ((i, s) in segs.withIndex()) {
+                progress(i + 1, segs.size)
+                if (s.text.isBlank()) continue
+                var audio = speak(s.text, speechRate)
+                val slot = s.end - s.start
+                val natural = audio.size.toDouble() / rate
+                // အချိန်ကွက်ထက် ရှည်ရင် engine ကိုယ်တိုင် မြန်အောင် ပြန်ထုတ် (အသံမြင့်မပြောင်း)
+                if (slot > 0.3 && natural > slot) {
+                    val faster = (speechRate * natural / slot).toFloat().coerceAtMost(speechRate * 2.2f)
+                    audio = speak(s.text, faster)
+                }
+                val begin = maxOf((s.start * rate).toLong(), written)
+                silence(begin - written)
+                written = begin
+                f.write(toPcm(audio))
+                written += audio.size
+                spans.add(Seg(begin.toDouble() / rate, written.toDouble() / rate, s.text))
+            }
+            val endSample = (segs.last().end * rate).toLong()
+            if (endSample > written) {
+                silence(endSample - written)
+                written = endSample
+            }
+            f.seek(0)
+            f.write(header((written * 2).toInt()))
+        }
+        return spans
+    }
+
+    fun close() {
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (e: Throwable) {
+        }
+        tts = null
+    }
+}
