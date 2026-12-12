@@ -386,7 +386,7 @@ class MainActivity : Activity() {
         }
         topRow.addView(
             TextView(this).apply {
-                text = "Recap App"
+                text = "CineCut"
                 textSize = 14f
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
