@@ -117,6 +117,7 @@ class MainActivity : Activity() {
     private var srcSpans: List<Seg>? = null
     private var sampleText = "@@S@@"
     private var isEn = false
+    private var promptLang = 0
     private val sectionViews = arrayOfNulls<View>(9)
     private lateinit var scroll: ScrollView
     private fun t(my: String, en: String): String = if (isEn) en else my
@@ -136,6 +137,33 @@ class MainActivity : Activity() {
         EditState.en = isEn
         loadStyle()
         buildUi(true)
+    }
+
+    private fun buildGeminiPrompt(lang: Int): String {
+        val names = listOf("", "Chinese", "English", "Thai", "Korean", "Hindi", "Tamil", "Bengali")
+        val langLine = if (lang == 0) {
+            "The spoken language may be Chinese, English, Thai, Korean, Hindi, Tamil or Bengali (it may change during the video). Detect it automatically."
+        } else {
+            "The spoken language is mainly " + names[lang] + " (other languages may appear briefly)."
+        }
+        return """You are a video recap narrator. Watch this video and listen carefully to its audio.
+
+$langLine Use the speech as the main source. Use on-screen text only when nothing is spoken.
+
+Write a Burmese recap narration of the whole video, in natural spoken Burmese that sounds good when read aloud. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear.
+
+Rules:
+- Split the narration into segments that follow the scenes of the video.
+- Each segment is 5 to 12 seconds long.
+- "start" and "end" are numbers in seconds (for example 12.5). Segments must not overlap and must follow in order.
+- Write only as much Burmese text as can be read aloud within the segment time. Short sentences are better than long ones.
+- Output only a JSON array. No explanations, no markdown, no code fences.
+
+Format:
+[
+{"start": 0.0, "end": 8.0, "text": "မြန်မာစာသား"},
+{"start": 8.0, "end": 18.5, "text": "မြန်မာစာသား"}
+]"""
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -361,6 +389,34 @@ class MainActivity : Activity() {
         layout.addView(Button(this).apply {
             text = t("ဗီဒီယို ဖယ်မယ်", "Remove video")
             setOnClickListener { clearVideo() }
+        })
+        layout.addView(label(t("Gemini Prompt (ဗီဒီယိုဘာသာစကား)", "Gemini prompt (video language)")))
+        val promptLangs = listOf(
+            t("အလိုအလျောက် သိမယ် (အကုန်)", "Auto detect (all)"),
+            "Chinese (中文)", "English", "Thai (ไทย)", "Korean (한국어)",
+            "Hindi (हिन्दी)", "Tamil (தமிழ்)", "Bengali (বাংলা)"
+        )
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, promptLangs)
+            setSelection(promptLang)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    promptLang = pos
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        layout.addView(Button(this).apply {
+            text = t("Gemini Prompt ကူးမယ်", "Copy Gemini prompt")
+            setOnClickListener {
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("prompt", buildGeminiPrompt(promptLang)))
+                status.text = t(
+                    "Prompt ကူးပြီးပါပြီ ✅ Gemini မှာ ဗီဒီယိုတင်ပြီး paste လုပ်ပါ",
+                    "Prompt copied ✅ Upload the video in Gemini and paste it"
+                )
+            }
         })
         layout.addView(input)
         layout.addView(rowOf(parseBtn, clearJsonBtn))
