@@ -679,8 +679,8 @@ Format:
                 if (e.state == 2) {
                     throw IllegalStateException(
                         t(
-                            "${loc.displayName} အသံ ဖုန်းထဲ မရှိသေးပါ။ အောက်က 'ဖုန်း TTS Settings' ခလုတ်ကနေ Google TTS ⚙ → Install voice data → ${loc.displayName} ကို download လုပ်ပါ",
-                            "${loc.displayName} voice is not installed. Use the 'Phone TTS settings' button: Google TTS ⚙ → Install voice data → download ${loc.displayName}"
+                            "${loc.displayName} အသံ ဖုန်းထဲ မရှိသေးပါ။ အောက်က 'ဖုန်း TTS Settings' ခလုတ်ကနေ Google TTS ⚙ → Install voice data → ${loc.displayName} ကို download လုပ်ပါ [${e.detail()}]",
+                            "${loc.displayName} voice is not installed. Use the 'Phone TTS settings' button: Google TTS ⚙ → Install voice data → download ${loc.displayName} [${e.detail()}]"
                         )
                     )
                 }

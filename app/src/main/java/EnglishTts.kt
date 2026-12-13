@@ -40,8 +40,20 @@ class EnglishTts(context: Context, private val locale: Locale, voiceName: String
         if (!ok || engine == null) {
             state = 1
         } else {
-            val r = engine.setLanguage(locale)
-            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) state = 2
+            var r = engine.setLanguage(locale)
+            // ဒီ locale (hi-IN) မရရင် ဘာသာစကားတစ်ခုတည်း (hi) နဲ့ ထပ်စမ်း
+            if (bad(r)) r = engine.setLanguage(Locale(locale.language))
+            // ဒါလည်း မရရင် ဖုန်းထဲမှာ ရှိတဲ့ အသံစာရင်းထဲက အဲဒီဘာသာ အသံတစ်ခုကို တိုက်ရိုက်ရွေး
+            if (bad(r)) {
+                val v = try {
+                    engine.voices?.filter { it.locale.language == locale.language }
+                        ?.sortedBy { it.isNetworkConnectionRequired }?.firstOrNull()
+                } catch (e: Throwable) {
+                    null
+                }
+                if (v != null && engine.setVoice(v) == TextToSpeech.SUCCESS) r = TextToSpeech.LANG_AVAILABLE
+            }
+            if (bad(r)) state = 2
             if (state == 0 && voiceName != null) {
                 try {
                     engine.voices?.firstOrNull { it.name == voiceName }?.let { engine.setVoice(it) }
@@ -63,6 +75,11 @@ class EnglishTts(context: Context, private val locale: Locale, voiceName: String
             })
         }
     }
+
+    private fun bad(r: Int) = r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED
+
+    // Error စာထဲ ထည့်ဖို့ (ဘယ် engine၊ ဘယ်ဘာသာ)
+    fun detail(): String = "engine=" + (try { tts?.defaultEngine } catch (e: Throwable) { null }) + ", lang=" + locale.toLanguageTag()
 
     // ဒီ English locale အတွက် ဖုန်းထဲမှာ ရှိတဲ့ အသံစာရင်း (အင်တာနက်မလိုတာတွေ)
     fun voiceNames(): List<String> = try {
@@ -97,9 +114,9 @@ class EnglishTts(context: Context, private val locale: Locale, voiceName: String
             failed = false
             engine.setSpeechRate(speechRate.coerceIn(0.3f, 3.0f))
             val r = engine.synthesizeToFile(text, Bundle(), file, "u" + System.nanoTime())
-            if (r != TextToSpeech.SUCCESS) throw IllegalStateException("synthesizeToFile failed")
-            if (!latch.await(90, TimeUnit.SECONDS)) throw IllegalStateException("TTS timeout")
-            if (failed) throw IllegalStateException("TTS error")
+            if (r != TextToSpeech.SUCCESS) throw IllegalStateException("synthesizeToFile failed [" + detail() + "]")
+            if (!latch.await(90, TimeUnit.SECONDS)) throw IllegalStateException("TTS timeout [" + detail() + "]")
+            if (failed) throw IllegalStateException("TTS error [" + detail() + "]")
             return readWav(file)
         } finally {
             file.delete()
