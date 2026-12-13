@@ -120,7 +120,22 @@ class MainActivity : Activity() {
     private var isEn = false
     private var promptLang = 0
     private var narr = 0
-    private val enLocales = listOf(java.util.Locale.US, java.util.Locale.UK, java.util.Locale("en", "IN"))
+    private val enLocales = listOf(
+        java.util.Locale.US, java.util.Locale.UK, java.util.Locale("en", "IN"),
+        java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.KOREA, java.util.Locale.JAPAN, java.util.Locale("hi", "IN")
+    )
+    private val langNames = listOf("English", "English", "English", "Chinese", "Korean", "Japanese", "Hindi")
+    private val langSamples = listOf(
+        "Hello. This is how this voice sounds.", "Hello. This is how this voice sounds.", "Hello. This is how this voice sounds.",
+        "你好，这是这个声音的效果。", "안녕하세요. 이 목소리는 이렇게 들립니다.",
+        "こんにちは。これはこの声の聞こえ方です。", "नमस्ते। यह आवाज़ ऐसी सुनाई देती है।"
+    )
+    private val langRates = listOf(
+        "about 2 to 3 English words per second", "about 2 to 3 English words per second", "about 2 to 3 English words per second",
+        "about 4 to 5 Chinese characters per second", "about 4 to 5 Korean syllables per second",
+        "about 6 to 7 Japanese characters per second", "about 2 to 3 Hindi words per second"
+    )
+    private fun langIdx() = (narr - 1).coerceIn(0, enLocales.size - 1)
     private val sectionViews = arrayOfNulls<View>(9)
     private lateinit var scroll: ScrollView
     private fun t(my: String, en: String): String = if (isEn) en else my
@@ -135,7 +150,7 @@ class MainActivity : Activity() {
         setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         super.onCreate(savedInstanceState)
         themeDim = prefs.getFloat("theme_dim", 0.55f)
-        narr = prefs.getInt("narr", 0).coerceIn(0, 3)
+        narr = prefs.getInt("narr", 0).coerceIn(0, 7)
         themeBitmap = loadThemeBitmap()
         isEn = prefs.getString("lang", "my") == "en"
         EditState.en = isEn
@@ -150,19 +165,18 @@ class MainActivity : Activity() {
         } else {
             "The spoken language is mainly " + names[lang] + " (other languages may appear briefly)."
         }
-        val english = narr != 0
-        val outLang = if (english) "English" else "Burmese"
-        val styleLine = if (english) {
-            "Write an English recap narration of the whole video, in natural spoken English that sounds good when read aloud by a text-to-speech voice. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
+        val outLang = if (narr == 0) "Burmese" else langNames[langIdx()]
+        val styleLine = if (narr != 0) {
+            "Write a $outLang recap narration of the whole video, in natural spoken $outLang that sounds good when read aloud by a text-to-speech voice. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
         } else {
             "Write a Burmese recap narration of the whole video, in natural spoken Burmese that sounds good when read aloud. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
         }
-        val lenLine = if (english) {
-            "Write only as many words as can be read aloud within the segment time (about 2 to 3 English words per second). Short sentences are better than long ones."
+        val lenLine = if (narr != 0) {
+            "Write only as much text as can be read aloud within the segment time (" + langRates[langIdx()] + "). Short sentences are better than long ones."
         } else {
             "Write only as much Burmese text as can be read aloud within the segment time. Short sentences are better than long ones."
         }
-        val sample = if (english) "English text" else "မြန်မာစာသား"
+        val sample = if (narr != 0) langSamples[langIdx()] else "မြန်မာစာသား"
         return """You are a video recap narrator. Watch this video and listen carefully to its audio.
 
 $langLine Use the speech as the main source. Use on-screen text only when nothing is spoken.
@@ -413,7 +427,11 @@ Format:
             t("မြန်မာ (ကိုယ့်အသံ)", "Myanmar (my own voice)"),
             t("English US (ဖုန်း TTS)", "English US (phone TTS)"),
             t("English UK (ဖုန်း TTS)", "English UK (phone TTS)"),
-            t("English India (ဖုန်း TTS)", "English India (phone TTS)")
+            t("English India (ဖုန်း TTS)", "English India (phone TTS)"),
+            t("Chinese 中文 (ဖုန်း TTS)", "Chinese 中文 (phone TTS)"),
+            t("Korean 한국어 (ဖုန်း TTS)", "Korean 한국어 (phone TTS)"),
+            t("Japanese 日本語 (ဖုန်း TTS)", "Japanese 日本語 (phone TTS)"),
+            t("Hindi / India हिन्दी (ဖုန်း TTS)", "Hindi / India हिन्दी (phone TTS)")
         )
         layout.addView(Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, narrNames)
@@ -430,7 +448,7 @@ Format:
         })
         speakBtn.text = speakLabel()
         layout.addView(Button(this).apply {
-            text = t("English အသံ ရွေးမယ် (Male / Female)", "Choose English voice (Male / Female)")
+            text = t("အသံ ရွေးမယ် (Male / Female)", "Choose voice (Male / Female)")
             setOnClickListener { pickEnglishVoice() }
         })
         layout.addView(Button(this).apply {
@@ -594,13 +612,13 @@ Format:
 
     private fun pickEnglishVoice() {
         if (narr == 0) {
-            status.text = t("အပေါ်က dropdown မှာ English ကို အရင်ရွေးပါ", "Choose English in the dropdown above first")
+            status.text = t("အပေါ်က dropdown မှာ မြန်မာမဟုတ်တဲ့ ဘာသာတစ်ခု အရင်ရွေးပါ", "Choose a non-Myanmar language in the dropdown above first")
             return
         }
         if (busy) return
-        val loc = enLocales[(narr - 1).coerceIn(0, enLocales.size - 1)]
+        val loc = enLocales[langIdx()]
         val key = "en_voice_$narr"
-        status.text = t("English အသံစာရင်း ရှာနေသည်...", "Looking for English voices...")
+        status.text = t("အသံစာရင်း ရှာနေသည်...", "Looking for voices...")
         worker.execute {
             val e = EnglishTts(this, loc, null)
             val names = e.voiceNames()
@@ -619,7 +637,7 @@ Format:
                         .setTitle(t("အသံကို နှိပ်ရင် နားထောင်လို့ရပါတယ်", "Tap a voice to hear it"))
                         .setSingleChoiceItems(labels, chosen) { _, which ->
                             chosen = which
-                            e.preview(names[which])
+                            e.preview(names[which], langSamples[langIdx()])
                         }
                         .setPositiveButton("OK") { _, _ ->
                             prefs.edit().putString(key, names[chosen]).apply()
@@ -635,7 +653,7 @@ Format:
     }
 
     private fun speakLabel() = if (narr == 0) t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
-    else t("English နဲ့ ဖတ်မယ်", "Read in English")
+    else t(langNames[langIdx()] + " နဲ့ ဖတ်မယ်", "Read in " + langNames[langIdx()])
 
     private fun speakEnglish() {
         stopPlayer()
@@ -643,8 +661,8 @@ Format:
         val rate = voiceSpeed.toFloat()
         val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
         val raw = cleanInput()
-        val text = if (raw.isEmpty()) "Hello. This is a test of the English narration." else textToRead()
-        val loc = enLocales[(narr - 1).coerceIn(0, enLocales.size - 1)]
+        val text = if (raw.isEmpty()) langSamples[langIdx()] else textToRead()
+        val loc = enLocales[langIdx()]
         val voiceName = prefs.getString("en_voice_$narr", null)
         runJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
             val began = System.currentTimeMillis()

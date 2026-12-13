@@ -77,12 +77,12 @@ class EnglishTts(context: Context, private val locale: Locale, voiceName: String
     }
 
     // အသံတစ်ခုကို စမ်းနားထောင်ခြင်း
-    fun preview(name: String) {
+    fun preview(name: String, sample: String) {
         val engine = tts ?: return
         try {
             engine.voices?.firstOrNull { it.name == name }?.let { engine.setVoice(it) }
             engine.setSpeechRate(1.0f)
-            engine.speak("Hello. This is how this voice sounds.", TextToSpeech.QUEUE_FLUSH, null, "preview")
+            engine.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "preview")
         } catch (e: Throwable) {
         }
     }
