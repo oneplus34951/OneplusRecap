@@ -122,18 +122,20 @@ class MainActivity : Activity() {
     private var narr = 0
     private val enLocales = listOf(
         java.util.Locale.US, java.util.Locale.UK, java.util.Locale("en", "IN"),
-        java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.KOREA, java.util.Locale.JAPAN, java.util.Locale("hi", "IN")
+        java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.KOREA, java.util.Locale.JAPAN, java.util.Locale("hi", "IN"), java.util.Locale("th", "TH")
     )
-    private val langNames = listOf("English", "English", "English", "Chinese", "Korean", "Japanese", "Hindi")
+    private val langNames = listOf("English", "English", "English", "Chinese", "Korean", "Japanese", "Hindi", "Thai")
     private val langSamples = listOf(
         "Hello. This is how this voice sounds.", "Hello. This is how this voice sounds.", "Hello. This is how this voice sounds.",
         "你好，这是这个声音的效果。", "안녕하세요. 이 목소리는 이렇게 들립니다.",
-        "こんにちは。これはこの声の聞こえ方です。", "नमस्ते। यह आवाज़ ऐसी सुनाई देती है।"
+        "こんにちは。これはこの声の聞こえ方です。", "नमस्ते। यह आवाज़ ऐसी सुनाई देती है।",
+        "สวัสดี นี่คือเสียงของเสียงนี้"
     )
     private val langRates = listOf(
         "about 2 to 3 English words per second", "about 2 to 3 English words per second", "about 2 to 3 English words per second",
         "about 4 to 5 Chinese characters per second", "about 4 to 5 Korean syllables per second",
-        "about 6 to 7 Japanese characters per second", "about 2 to 3 Hindi words per second"
+        "about 6 to 7 Japanese characters per second", "about 2 to 3 Hindi words per second",
+        "about 5 to 6 Thai syllables per second"
     )
     private fun langIdx() = (narr - 1).coerceIn(0, enLocales.size - 1)
     private val sectionViews = arrayOfNulls<View>(9)
@@ -150,7 +152,7 @@ class MainActivity : Activity() {
         setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         super.onCreate(savedInstanceState)
         themeDim = prefs.getFloat("theme_dim", 0.55f)
-        narr = prefs.getInt("narr", 0).coerceIn(0, 7)
+        narr = prefs.getInt("narr", 0).coerceIn(0, 8)
         themeBitmap = loadThemeBitmap()
         isEn = prefs.getString("lang", "my") == "en"
         EditState.en = isEn
@@ -431,7 +433,8 @@ Format:
             t("Chinese 中文 (ဖုန်း TTS)", "Chinese 中文 (phone TTS)"),
             t("Korean 한국어 (ဖုန်း TTS)", "Korean 한국어 (phone TTS)"),
             t("Japanese 日本語 (ဖုန်း TTS)", "Japanese 日本語 (phone TTS)"),
-            t("Hindi / India हिन्दी (ဖုန်း TTS)", "Hindi / India हिन्दी (phone TTS)")
+            t("Hindi / India हिन्दी (ဖုန်း TTS)", "Hindi / India हिन्दी (phone TTS)"),
+            t("Thai ไทย (ဖုန်း TTS)", "Thai ไทย (phone TTS)")
         )
         layout.addView(Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, narrNames)
