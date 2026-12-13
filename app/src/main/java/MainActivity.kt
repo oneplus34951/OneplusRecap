@@ -453,16 +453,7 @@ Format:
         })
         layout.addView(Button(this).apply {
             text = t("ဖုန်း TTS Settings (အသံ download)", "Phone TTS settings (download voices)")
-            setOnClickListener {
-                try {
-                    startActivity(Intent("com.android.settings.TTS_SETTINGS"))
-                } catch (e: Exception) {
-                    try {
-                        startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
-                    } catch (e2: Exception) {
-                    }
-                }
-            }
+            setOnClickListener { openTtsData() }
         })
         layout.addView(label(t("Gemini Prompt (ဗီဒီယိုဘာသာစကား)", "Gemini prompt (video language)")))
         val promptLangs = listOf(
@@ -610,6 +601,22 @@ Format:
         startActivityForResult(intent, modelCode)
     }
 
+    // အသံ download စာမျက်နှာကို တိုက်ရိုက် ဖွင့်ပေးခြင်း (မရရင် TTS Settings၊ ဒါလည်းမရရင် Settings)
+    private fun openTtsData() {
+        val tries = listOf(
+            Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA),
+            Intent("com.android.settings.TTS_SETTINGS"),
+            Intent(android.provider.Settings.ACTION_SETTINGS)
+        )
+        for (i in tries) {
+            try {
+                startActivity(i)
+                return
+            } catch (e: Exception) {
+            }
+        }
+    }
+
     private fun pickEnglishVoice() {
         if (narr == 0) {
             status.text = t("အပေါ်က dropdown မှာ မြန်မာမဟုတ်တဲ့ ဘာသာတစ်ခု အရင်ရွေးပါ", "Choose a non-Myanmar language in the dropdown above first")
@@ -677,6 +684,7 @@ Format:
                     )
                 }
                 if (e.state == 2) {
+                    runOnUiThread { openTtsData() }
                     throw IllegalStateException(
                         t(
                             "${loc.displayName} အသံ ဖုန်းထဲ မရှိသေးပါ။ အောက်က 'ဖုန်း TTS Settings' ခလုတ်ကနေ Google TTS ⚙ → Install voice data → ${loc.displayName} ကို download လုပ်ပါ [${e.detail()}]",
