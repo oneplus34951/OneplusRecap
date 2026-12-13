@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 
 // ဖုန်းထဲက Text-to-Speech engine (Google TTS) နဲ့ English narration ထုတ်ခြင်း။
 // ကိုယ့်အသံ model မလိုပါဘူး။ အသံထုတ်ပုံစံ (timeline) က မြန်မာ engine နဲ့ အတူတူပါပဲ။
-class EnglishTts(context: Context, locale: Locale) {
+class EnglishTts(context: Context, private val locale: Locale, voiceName: String? = null) {
     private val rate = 44100
     private var tts: TextToSpeech? = null
 
@@ -42,6 +42,12 @@ class EnglishTts(context: Context, locale: Locale) {
         } else {
             val r = engine.setLanguage(locale)
             if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) state = 2
+            if (state == 0 && voiceName != null) {
+                try {
+                    engine.voices?.firstOrNull { it.name == voiceName }?.let { engine.setVoice(it) }
+                } catch (e: Throwable) {
+                }
+            }
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
 
@@ -55,6 +61,29 @@ class EnglishTts(context: Context, locale: Locale) {
                     waiting?.countDown()
                 }
             })
+        }
+    }
+
+    // ဒီ English locale အတွက် ဖုန်းထဲမှာ ရှိတဲ့ အသံစာရင်း (အင်တာနက်မလိုတာတွေ)
+    fun voiceNames(): List<String> = try {
+        val local = tts?.voices?.filter {
+            it.locale.language == locale.language &&
+                (locale.country.isEmpty() || it.locale.country == locale.country)
+        } ?: emptyList()
+        val offline = local.filter { !it.isNetworkConnectionRequired }
+        (if (offline.isNotEmpty()) offline else local).map { it.name }.sorted()
+    } catch (e: Throwable) {
+        emptyList()
+    }
+
+    // အသံတစ်ခုကို စမ်းနားထောင်ခြင်း
+    fun preview(name: String) {
+        val engine = tts ?: return
+        try {
+            engine.voices?.firstOrNull { it.name == name }?.let { engine.setVoice(it) }
+            engine.setSpeechRate(1.0f)
+            engine.speak("Hello. This is how this voice sounds.", TextToSpeech.QUEUE_FLUSH, null, "preview")
+        } catch (e: Throwable) {
         }
     }
 
@@ -200,6 +229,20 @@ class EnglishTts(context: Context, locale: Locale) {
             f.write(header((written * 2).toInt()))
         }
         return spans
+    }
+
+    companion object {
+        // Android က ကျား/မ ကို တိုက်ရိုက် မပြောပါ။ နာမည်ထဲ ပါမှ ပြပါမယ်။
+        fun label(name: String): String {
+            val n = name.lowercase()
+            val code = Regex("-x-([a-z0-9]+)").find(n)?.groupValues?.get(1) ?: n.substringAfterLast('-')
+            val g = when {
+                n.contains("female") -> "Female"
+                n.contains("male") -> "Male"
+                else -> ""
+            }
+            return (if (g.isEmpty()) "Voice " else "$g voice ") + code
+        }
     }
 
     fun close() {

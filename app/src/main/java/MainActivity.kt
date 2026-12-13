@@ -2,6 +2,7 @@ package com.me.recap
 
 import android.app.Activity
 import android.content.ContentValues
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -428,6 +429,23 @@ Format:
             }
         })
         speakBtn.text = speakLabel()
+        layout.addView(Button(this).apply {
+            text = t("English အသံ ရွေးမယ် (Male / Female)", "Choose English voice (Male / Female)")
+            setOnClickListener { pickEnglishVoice() }
+        })
+        layout.addView(Button(this).apply {
+            text = t("ဖုန်း TTS Settings (အသံ download)", "Phone TTS settings (download voices)")
+            setOnClickListener {
+                try {
+                    startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+                } catch (e: Exception) {
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+                    } catch (e2: Exception) {
+                    }
+                }
+            }
+        })
         layout.addView(label(t("Gemini Prompt (ဗီဒီယိုဘာသာစကား)", "Gemini prompt (video language)")))
         val promptLangs = listOf(
             t("အလိုအလျောက် သိမယ် (အကုန်)", "Auto detect (all)"),
@@ -574,6 +592,48 @@ Format:
         startActivityForResult(intent, modelCode)
     }
 
+    private fun pickEnglishVoice() {
+        if (narr == 0) {
+            status.text = t("အပေါ်က dropdown မှာ English ကို အရင်ရွေးပါ", "Choose English in the dropdown above first")
+            return
+        }
+        if (busy) return
+        val loc = enLocales[(narr - 1).coerceIn(0, enLocales.size - 1)]
+        val key = "en_voice_$narr"
+        status.text = t("English အသံစာရင်း ရှာနေသည်...", "Looking for English voices...")
+        worker.execute {
+            val e = EnglishTts(this, loc, null)
+            val names = e.voiceNames()
+            val state = e.state
+            runOnUiThread {
+                if (state != 0 || names.isEmpty()) {
+                    e.close()
+                    status.text = t(
+                        "${loc.displayName} အသံ မတွေ့ပါ။ 'ဖုန်း TTS Settings' ခလုတ်ကနေ voice data download လုပ်ပါ",
+                        "No ${loc.displayName} voices found. Use the 'Phone TTS settings' button to download voice data"
+                    )
+                } else {
+                    val labels = names.mapIndexed { i, n -> "${i + 1}. " + EnglishTts.label(n) }.toTypedArray()
+                    var chosen = names.indexOf(prefs.getString(key, null)).coerceAtLeast(0)
+                    AlertDialog.Builder(this)
+                        .setTitle(t("အသံကို နှိပ်ရင် နားထောင်လို့ရပါတယ်", "Tap a voice to hear it"))
+                        .setSingleChoiceItems(labels, chosen) { _, which ->
+                            chosen = which
+                            e.preview(names[which])
+                        }
+                        .setPositiveButton("OK") { _, _ ->
+                            prefs.edit().putString(key, names[chosen]).apply()
+                            status.text = t("အသံ ရွေးပြီးပါပြီ ✅ " + labels[chosen], "Voice selected ✅ " + labels[chosen])
+                        }
+                        .setNegativeButton(t("မလုပ်တော့ဘူး", "Cancel"), null)
+                        .setOnDismissListener { e.close() }
+                        .show()
+                    status.text = t("အသံ ${names.size} ခု တွေ့ပါတယ်", "Found ${names.size} voices")
+                }
+            }
+        }
+    }
+
     private fun speakLabel() = if (narr == 0) t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
     else t("English နဲ့ ဖတ်မယ်", "Read in English")
 
@@ -585,9 +645,10 @@ Format:
         val raw = cleanInput()
         val text = if (raw.isEmpty()) "Hello. This is a test of the English narration." else textToRead()
         val loc = enLocales[(narr - 1).coerceIn(0, enLocales.size - 1)]
+        val voiceName = prefs.getString("en_voice_$narr", null)
         runJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
             val began = System.currentTimeMillis()
-            val e = EnglishTts(this, loc)
+            val e = EnglishTts(this, loc, voiceName)
             try {
                 if (e.state == 1) {
                     throw IllegalStateException(
@@ -600,8 +661,8 @@ Format:
                 if (e.state == 2) {
                     throw IllegalStateException(
                         t(
-                            "ဒီ English အသံ ဖုန်းထဲ မရှိသေးပါ။ Settings → Text-to-speech → Google TTS → Install voice data မှာ English ကို download လုပ်ပါ",
-                            "This English voice is not installed. In Settings → Text-to-speech → Google TTS → Install voice data, download English"
+                            "${loc.displayName} အသံ ဖုန်းထဲ မရှိသေးပါ။ အောက်က 'ဖုန်း TTS Settings' ခလုတ်ကနေ Google TTS ⚙ → Install voice data → ${loc.displayName} ကို download လုပ်ပါ",
+                            "${loc.displayName} voice is not installed. Use the 'Phone TTS settings' button: Google TTS ⚙ → Install voice data → download ${loc.displayName}"
                         )
                     )
                 }
