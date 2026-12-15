@@ -232,7 +232,9 @@ def main():
     # only for export shapes / verification. Not shipped in the pack.
     wav = load_and_resample_audio(tts._ref, api.mel_config.sample_rate)
     mel = api.mel_extractor(wav)
-    with torch.inference_mode():
+    # no_grad, not inference_mode: c is fed into later ONNX exports, and
+    # tracing rejects inference tensors ("cannot be saved for backward").
+    with torch.no_grad():
         c = model.ref_encoder(mel, None).detach().clone()
     print("sample mel shape:", tuple(mel.shape), "c shape:", tuple(c.shape))
     assert c.shape == (1, 256), f"unexpected voice vector shape {tuple(c.shape)}"
