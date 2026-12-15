@@ -16,31 +16,107 @@ import kotlin.math.exp
 
 class Seg(val start: Double, val end: Double, val text: String)
 
-class TtsEngine(dir: File) {
+/**
+ * Myanmar TTS engine.
+ *
+ * The downloadable model pack ([modelDir]) and the user's cloned voice
+ * profile ([voiceFile], a 256-dim float32 vector) are stored separately, so
+ * downloading/reinstalling a model pack never deletes the cloned voice.
+ */
+class TtsEngine(private val modelDir: File, private val voiceFile: File) {
 
     companion object {
-        private val FILES = listOf(
-            "text_part.onnx", "decoder_step.onnx", "vocoder.onnx", "ref_c.bin", "symbols.txt"
+        /** Files that make up the downloadable model pack (no voice profile). */
+        val MODEL_FILES = listOf(
+            "text_part.onnx", "decoder_step.onnx", "vocoder.onnx",
+            "ref_encoder.onnx", "symbols.txt", "manifest.json"
         )
+
+        /** Files needed just to synthesize with an existing voice profile. */
+        private val SYNTH_FILES = listOf(
+            "text_part.onnx", "decoder_step.onnx", "vocoder.onnx", "symbols.txt"
+        )
+
+        const val VOICE_DIM = 256
         private const val MELS = 128
         private const val STEPS = 24
         private const val HOP = 512
         private const val RATE = 44100
         private const val MAX_CHARS = 120
 
-        fun isInstalled(dir: File) = FILES.all { File(dir, it).length() > 0 }
+        /** True when the synthesis model files are present. */
+        fun isModelInstalled(modelDir: File) =
+            SYNTH_FILES.all { File(modelDir, it).length() > 0 }
 
-        fun install(zip: InputStream, dir: File) {
-            dir.deleteRecursively()
-            dir.mkdirs()
-            ZipInputStream(zip.buffered()).use { z ->
-                while (true) {
-                    val entry = z.nextEntry ?: break
-                    val name = File(entry.name).name
-                    if (name in FILES) File(dir, name).outputStream().use { z.copyTo(it) }
-                }
+        /** True when the in-app voice-clone encoder is also present. */
+        fun isCloneEngineInstalled(modelDir: File) =
+            isModelInstalled(modelDir) && File(modelDir, "ref_encoder.onnx").length() > 0
+
+        /** True when a cloned voice profile exists. */
+        fun isVoiceInstalled(voiceFile: File) =
+            voiceFile.length() == (VOICE_DIM * 4).toLong()
+
+        /** Backwards-compatible alias for the old single-directory check. */
+        fun isInstalled(modelDir: File) = isModelInstalled(modelDir)
+
+        /**
+         * Older installs kept ref_c.bin inside the model directory. Move it to
+         * the standalone voice profile location the first time we see it.
+         */
+        fun migrateLegacyVoice(modelDir: File, voiceFile: File) {
+            val legacy = File(modelDir, "ref_c.bin")
+            if (!isVoiceInstalled(voiceFile) && legacy.length() == (VOICE_DIM * 4).toLong()) {
+                voiceFile.parentFile?.mkdirs()
+                legacy.copyTo(voiceFile, overwrite = true)
             }
-            check(isInstalled(dir)) { "zip ထဲမှာ ဖိုင်မစုံပါ" }
+        }
+
+        /**
+         * Install a manually picked zip. Accepts both the new model pack
+         * (tts_model_pack.zip, no voice inside) and the legacy Colab zip
+         * (tts_onnx.zip, whose ref_c.bin becomes the voice profile).
+         * An existing voice profile is kept when the zip has no ref_c.bin.
+         */
+        fun install(zip: InputStream, modelDir: File, voiceFile: File) {
+            val parent = modelDir.parentFile ?: File(".")
+            val staging = File(parent, "model_staging")
+            staging.deleteRecursively()
+            staging.mkdirs()
+            try {
+                val allowed = (MODEL_FILES + "ref_c.bin").toSet()
+                ZipInputStream(zip.buffered()).use { z ->
+                    while (true) {
+                        val entry = z.nextEntry ?: break
+                        // Only flat, known file names are accepted (zip-slip safe).
+                        val name = File(entry.name).name
+                        if (!entry.isDirectory && name in allowed) {
+                            File(staging, name).outputStream().use { z.copyTo(it) }
+                        }
+                    }
+                }
+                check(SYNTH_FILES.all { File(staging, it).length() > 0 }) {
+                    "zip ထဲမှာ model ဖိုင်မစုံပါ / model files missing in zip"
+                }
+                val stagedVoice = File(staging, "ref_c.bin")
+                if (stagedVoice.exists()) {
+                    check(stagedVoice.length() == (VOICE_DIM * 4).toLong()) {
+                        "ref_c.bin အရွယ်အစား မမှန်ပါ / bad ref_c.bin size"
+                    }
+                }
+                modelDir.mkdirs()
+                for (name in MODEL_FILES) {
+                    val src = File(staging, name)
+                    if (src.exists()) src.copyTo(File(modelDir, name), overwrite = true)
+                }
+                if (stagedVoice.exists()) {
+                    voiceFile.parentFile?.mkdirs()
+                    stagedVoice.copyTo(voiceFile, overwrite = true)
+                }
+                // The voice profile no longer lives inside the model directory.
+                File(modelDir, "ref_c.bin").delete()
+            } finally {
+                staging.deleteRecursively()
+            }
         }
 
         // စာကြောင်းရှည်ရင် အပိုင်းငယ်ခွဲ
@@ -65,16 +141,19 @@ class TtsEngine(dir: File) {
     }
 
     private val env = OrtEnvironment.getEnvironment()
-    private val textPart = open(File(dir, "text_part.onnx"))
-    private val decoder = open(File(dir, "decoder_step.onnx"))
-    private val vocoder = open(File(dir, "vocoder.onnx"))
+    private val textPart = open(File(modelDir, "text_part.onnx"))
+    private val decoder = open(File(modelDir, "decoder_step.onnx"))
+    private val vocoder = open(File(modelDir, "vocoder.onnx"))
     private val voice: FloatArray
     private val ids: Map<Char, Long>
+    private var closed = false
 
     init {
-        val bytes = ByteBuffer.wrap(File(dir, "ref_c.bin").readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        val bytes = ByteBuffer.wrap(voiceFile.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
         voice = FloatArray(bytes.remaining() / 4).also { bytes.asFloatBuffer().get(it) }
-        ids = File(dir, "symbols.txt").readText().split("\n")
+        require(voice.size == VOICE_DIM) { "အသံ profile မမှန်ပါ / bad voice profile" }
+        ids = File(modelDir, "symbols.txt").readText().split("\n")
+            .filter { it.isNotEmpty() }
             .mapIndexed { i, s -> s[0] to i.toLong() }.toMap()
     }
 
@@ -245,6 +324,8 @@ class TtsEngine(dir: File) {
     }
 
     fun close() {
+        if (closed) return
+        closed = true
         textPart.close()
         decoder.close()
         vocoder.close()
