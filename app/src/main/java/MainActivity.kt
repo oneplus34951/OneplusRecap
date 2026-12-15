@@ -1462,10 +1462,7 @@ Format:
     }
 
     private fun addFont(uri: Uri) {
-        if (fontNames.size >= 10) {
-            status.text = t("ဖောင့် ၁၀ ခု ပြည့်နေပါပြီ။ တစ်ခု အရင်ဖျက်ပါ", "10 fonts already added. Delete one first")
-            return
-        }
+        // No font-count limit: add as many fonts as storage allows.
         var name = "font.ttf"
         contentResolver.query(uri, null, null, null, null)?.use { c ->
             if (c.moveToFirst()) {
