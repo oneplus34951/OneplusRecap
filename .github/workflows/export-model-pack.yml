@@ -1,0 +1,47 @@
+name: Export model pack
+
+# Manually run this once (Actions tab -> Export model pack -> Run workflow)
+# to build tts_model_pack.zip and publish it as the `model-pack-v1` GitHub
+# Release asset that the app downloads. Re-run it whenever the model pack
+# needs updating; the release asset is replaced in place.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU PyTorch and export dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install "myanmartts==1.0.2" onnx onnxruntime
+
+      - name: Export model pack
+        run: python export_model_pack.py --out dist/tts_model_pack.zip
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tts-model-pack
+          path: dist/tts_model_pack.zip
+
+      - name: Publish to GitHub Release (model-pack-v1)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view model-pack-v1 > /dev/null 2>&1; then
+            gh release create model-pack-v1 \
+              --title "Voice clone model pack v1" \
+              --notes "Downloadable Myanmar TTS + voice-clone model pack for CineCut. The app downloads tts_model_pack.zip from this release; your cloned voice profile is created and kept on your phone only."
+          fi
+          gh release upload model-pack-v1 dist/tts_model_pack.zip --clobber
