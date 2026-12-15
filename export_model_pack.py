@@ -104,14 +104,48 @@ class DecoderStep(torch.nn.Module):
 
 
 class RefEncoder(torch.nn.Module):
-    """Reference mel [1, 128, T] -> voice vector c [1, 256]."""
+    """Reference mel [1, 128, T] -> voice vector c [1, 256].
 
-    def __init__(self, model):
+    Same math as model.ref_encoder (MelStyleEncoder), but the
+    nn.MultiheadAttention is spelled out by hand: tracing the stock module
+    bakes the dummy sequence length into its reshapes, so the exported
+    ONNX then rejects every other length (the app feeds 8-10 s chunks,
+    not the 200-frame dummy). Here every reshape uses -1 for T, so the
+    length stays dynamic. main() verifies this module against the
+    original before exporting.
+    """
+
+    def __init__(self, model, scale_input=False):
         super().__init__()
         self.ref_encoder = model.ref_encoder
+        self.scale_input = scale_input
 
     def forward(self, mel):
-        return self.ref_encoder(mel, None)
+        enc = self.ref_encoder
+        x = mel.transpose(1, 2)                # [1, T, 128]
+        x = enc.spectral(x)
+        x = enc.temporal(x.transpose(1, 2)).transpose(1, 2)  # [1, T, 128]
+
+        attn = enc.slf_attn
+        heads = attn.num_heads                 # 2
+        embed = attn.embed_dim                 # 128
+        head_dim = embed // heads              # 64
+        src = x / (head_dim ** 0.5) if self.scale_input else x
+        qkv = F.linear(src, attn.in_proj_weight, attn.in_proj_bias)
+        q, k, v = qkv.chunk(3, dim=-1)         # each [1, T, 128]
+        q = q.view(1, -1, heads, head_dim).transpose(1, 2)  # [1, heads, T, 64]
+        k = k.view(1, -1, heads, head_dim).transpose(1, 2)
+        v = v.view(1, -1, heads, head_dim).transpose(1, 2)
+        scores = torch.matmul(q, k.transpose(-2, -1))
+        if not self.scale_input:
+            scores = scores / (head_dim ** 0.5)
+        weights = torch.softmax(scores, dim=-1)
+        out = torch.matmul(weights, v)         # [1, heads, T, 64]
+        out = out.transpose(1, 2).reshape(1, -1, embed)
+        x = attn.out_proj(out)
+
+        x = enc.fc(x)                          # [1, T, 256]
+        return torch.mean(x, dim=1)            # [1, 256]
 
 
 class Vocoder(torch.nn.Module):
@@ -207,8 +241,24 @@ def main():
         work = pathlib.Path(tmp)
 
         # ---- ref_encoder.onnx: mel [1, 128, T] -> c [1, 256] ----
-        ref_encoder = RefEncoder(model).eval()
         dummy_mel = mel[:, :, :200]
+        # Pick the attention-scaling variant that matches the stock
+        # nn.MultiheadAttention exactly, so the hand-written version is
+        # proven equivalent before it is exported.
+        with torch.inference_mode():
+            ref_orig = model.ref_encoder(dummy_mel, None).numpy()
+        ref_encoder = None
+        for scale_input in (False, True):
+            candidate = RefEncoder(model, scale_input=scale_input).eval()
+            with torch.inference_mode():
+                diff = float(
+                    np.abs(candidate(dummy_mel).numpy() - ref_orig).max()
+                )
+            print(f"ref_encoder manual (scale_input={scale_input}): diff {diff:.3e}")
+            if diff < MAX_DIFF:
+                ref_encoder = candidate
+                break
+        assert ref_encoder is not None, "manual ref_encoder does not match original"
         export_onnx(
             ref_encoder,
             (dummy_mel,),
