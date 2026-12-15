@@ -271,7 +271,31 @@ Format:
             v.setTextColor(Color.WHITE)
             v.setHintTextColor(0xAAFFFFFF.toInt())
             v.setPadding(dp(10), dp(8), dp(10), dp(8))
+        } else if (v is SeekBar) {
+            // ဘားတန်းတွေ ထင်ရှားအောင် အရောင်သတ်မှတ်
+            v.progressTintList = ColorStateList.valueOf(ORANGE)
+            v.progressBackgroundTintList = ColorStateList.valueOf(0xCCFFFFFF.toInt())
+            v.secondaryProgressTintList = ColorStateList.valueOf(0xCCFFFFFF.toInt())
+            v.thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            v.minimumHeight = dp(36)
+        } else if (v is TextView) {
+            // စာတန်းတွေ အားလုံး အဖြူရောင် + အရိပ်နဲ့ နောက်ခံပုံပေါ်မှာ ထင်ရှားအောင်
+            v.setTextColor(Color.WHITE)
+            v.setShadowLayer(6f, 0f, 2f, 0xFF000000.toInt())
         } else if (v is ViewGroup) {
+            if (v is Spinner) {
+                v.background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(0x66000000)
+                    setStroke(dp(1), 0x99FFFFFF.toInt())
+                }
+                v.post {
+                    (v.selectedView as? TextView)?.apply {
+                        setTextColor(Color.WHITE)
+                        setShadowLayer(6f, 0f, 2f, 0xFF000000.toInt())
+                    }
+                }
+            }
             for (i in 0 until v.childCount) applyGlass(v.getChildAt(i))
         }
     }
