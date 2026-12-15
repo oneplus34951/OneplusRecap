@@ -9,6 +9,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaMetadataRetriever
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import java.nio.ByteBuffer
 import android.os.Bundle
 import android.os.Build
 import android.os.Environment
@@ -167,7 +172,12 @@ class MainActivity : Activity() {
         buildUi(true)
     }
 
-    private fun buildGeminiPrompt(lang: Int): String {
+    private fun buildGeminiPrompt(lang: Int, audioOnly: Boolean = false): String {
+        val intro = if (audioOnly) {
+            "You are a video recap narrator. Listen carefully to the attached audio. It is the soundtrack of a video."
+        } else {
+            "You are a video recap narrator. Watch this video and listen carefully to its audio."
+        }
         val names = listOf("", "Chinese", "English", "Thai", "Korean", "Hindi", "Tamil", "Bengali")
         val langLine = if (lang == 0) {
             "The spoken language may be Chinese, English, Thai, Korean, Hindi, Tamil or Bengali (it may change during the video). Detect it automatically."
@@ -186,7 +196,7 @@ class MainActivity : Activity() {
             "Write only as much Burmese text as can be read aloud within the segment time. Short sentences are better than long ones."
         }
         val sample = if (narr != 0) langSamples[langIdx()] else "မြန်မာစာသား"
-        return """You are a video recap narrator. Watch this video and listen carefully to its audio.
+        return """$intro
 
 $langLine Use the speech as the main source. Use on-screen text only when nothing is spoken.
 
@@ -496,6 +506,14 @@ Format:
                 )
             }
         })
+        layout.addView(Button(this).apply {
+            text = t("Gemini app ဆီ အသံပို့မယ် (ဗီဒီယိုကနေ)", "Send audio to Gemini app (from video)")
+            setOnClickListener { shareToGemini() }
+        })
+        layout.addView(Button(this).apply {
+            text = t("Clipboard ကနေ JSON ထည့်မယ်", "Paste JSON from clipboard")
+            setOnClickListener { pasteJsonFromClipboard() }
+        })
         layout.addView(input)
         layout.addView(rowOf(parseBtn, clearJsonBtn))
         layout.addView(modelBtn)
@@ -588,6 +606,136 @@ Format:
     private fun modelDir() = File(filesDir, "model")
 
     private fun audioFile() = File(filesDir, "voice.wav")
+
+    // ဗီဒီယိုထဲက အသံ track ကို ပြန်ရေးမလုပ်ဘဲ m4a အဖြစ် ထုတ်ပြီး MediaStore (Music/CineCut) ထဲ ထည့်သည်
+    private fun extractAudioToMediaStore(video: Uri): Uri {
+        val tmp = File(cacheDir, "gem_audio.m4a")
+        tmp.delete()
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(this, video, null)
+            var idx = -1
+            var fmt: MediaFormat? = null
+            for (i in 0 until ex.trackCount) {
+                val f = ex.getTrackFormat(i)
+                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    idx = i
+                    fmt = f
+                    break
+                }
+            }
+            if (idx < 0 || fmt == null) {
+                throw IllegalStateException(t("ဒီဗီဒီယိုမှာ အသံ မပါပါ", "This video has no audio track"))
+            }
+            val mime = fmt.getString(MediaFormat.KEY_MIME)
+            if (mime != "audio/mp4a-latm") {
+                throw IllegalStateException(t("အသံပုံစံ ($mime) ကို မထုတ်နိုင်ပါ (AAC မဟုတ်)", "Unsupported audio format ($mime), not AAC"))
+            }
+            ex.selectTrack(idx)
+            val mux = MediaMuxer(tmp.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val ti = mux.addTrack(fmt)
+            mux.start()
+            val buf = ByteBuffer.allocate(1 shl 20)
+            val info = MediaCodec.BufferInfo()
+            while (true) {
+                buf.clear()
+                val n = ex.readSampleData(buf, 0)
+                if (n < 0) break
+                val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                info.set(0, n, ex.sampleTime, flags)
+                mux.writeSampleData(ti, buf, info)
+                ex.advance()
+            }
+            mux.stop()
+            mux.release()
+        } finally {
+            ex.release()
+        }
+        // အရင်ထုတ်ထားတဲ့ အသံဖိုင်အဟောင်းတွေ ရှင်း
+        try {
+            contentResolver.delete(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Audio.Media.DISPLAY_NAME + " LIKE ?",
+                arrayOf("CineCut_audio_%")
+            )
+        } catch (e: Throwable) {
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.Audio.Media.DISPLAY_NAME, "CineCut_audio_" + System.currentTimeMillis() + ".m4a")
+            put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/CineCut")
+            put(MediaStore.Audio.Media.IS_PENDING, 1)
+        }
+        val out = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("MediaStore insert failed")
+        contentResolver.openOutputStream(out)!!.use { o -> tmp.inputStream().use { it.copyTo(o) } }
+        val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+        contentResolver.update(out, done, null, null)
+        tmp.delete()
+        return out
+    }
+
+    private fun clipboardSet(text: String) {
+        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("prompt", text))
+    }
+
+    private fun shareToGemini() {
+        val video = videoUri
+        if (video == null) {
+            status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT < 29) {
+            status.text = t("ဒီလုပ်ဆောင်ချက်က Android 10 နဲ့အထက် လိုပါတယ်", "This feature needs Android 10 or newer")
+            return
+        }
+        val promptText = buildGeminiPrompt(promptLang, true)
+        clipboardSet(promptText)
+        runJob(t("အသံ ထုတ်နေသည်...", "Extracting audio...")) {
+            val audio = extractAudioToMediaStore(video)
+            runOnUiThread {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "audio/mp4"
+                    putExtra(Intent.EXTRA_STREAM, audio)
+                    putExtra(Intent.EXTRA_TEXT, promptText)
+                    clipData = android.content.ClipData.newRawUri("", audio)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val gem = Intent(send).setPackage("com.google.android.apps.bard")
+                try {
+                    startActivity(gem)
+                } catch (e: Exception) {
+                    try {
+                        startActivity(Intent.createChooser(send, "Gemini"))
+                    } catch (e2: Exception) {
+                        status.text = t("Share မဖွင့်နိုင်ပါ ❌ ${e2.message}", "Can't open share ❌ ${e2.message}")
+                    }
+                }
+            }
+            t(
+                "အသံ ထုတ်ပြီး Gemini ကို ဖွင့်ပါပြီ ✅\nPrompt ကိုလည်း clipboard ထဲ ကူးထားပါတယ်။ Gemini မှာ prompt မပါရင် paste လုပ်ပြီး ပို့ပါ။ အဖြေ JSON ကို copy လုပ်ပြီး ပြန်လာပါ",
+                "Audio ready, Gemini opened ✅\nThe prompt is also on the clipboard. If the prompt is missing in Gemini, paste it and send. Copy the JSON answer, then come back"
+            )
+        }
+    }
+
+    private fun pasteJsonFromClipboard() {
+        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = cm.primaryClip
+        val txt = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this).toString() else ""
+        val a = txt.indexOf('[')
+        val b = txt.lastIndexOf(']')
+        if (a < 0 || b <= a) {
+            status.text = t(
+                "Clipboard ထဲမှာ JSON ( [ ... ] ) မတွေ့ပါ။ Gemini ရဲ့ အဖြေကို copy လုပ်ပါ",
+                "No JSON ( [ ... ] ) on the clipboard. Copy Gemini's answer first"
+            )
+            return
+        }
+        input.setText(txt.substring(a, b + 1))
+        parseJson()
+    }
 
     private fun runJob(startText: String, job: () -> String) {
         if (busy) return
