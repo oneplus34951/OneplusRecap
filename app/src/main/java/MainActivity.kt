@@ -41,9 +41,12 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -550,6 +553,32 @@ Format:
         layout.addView(saveBtn)
         layout.addView(rowOf(srtAddBtn, srtBtn, srtDelBtn))
         layout.addView(mergeBtn)
+        layout.addView(Button(this).apply {
+            text = t("Save (ပထမဗီဒီယို → Gallery)", "Save (first video → Gallery)")
+            setOnClickListener { saveVideoFile(File(filesDir, "recap.mp4"), "recap_") }
+        })
+        layout.addView(label("━━ Fairuse ━━"))
+        layout.addView(TextView(this).apply {
+            text = t(
+                "ရုပ်အရှင် ၃ စက္ကန့် → ပုံသေ zoom in ၄ စက္ကန့် → slow motion ၃ စက္ကန့် → ပုံသေ zoom in ၄ စက္ကန့် ပုံစံနဲ့ ထုတ်မယ်။ Voice နဲ့ ပြကွက် ကိုက်ပြီး logo၊ စာတန်း၊ border က zoom မလိုက်ပါ",
+                "Live 3s → freeze zoom-in 4s → slow motion 3s → freeze zoom-in 4s. Follows the voice; logo, subtitles and border don't zoom"
+            )
+            textSize = 13f
+        })
+        layout.addView(CheckBox(this).apply {
+            text = t("Fade out သုံးမယ် (ပြကွက်အဆုံးမှာ)", "Use fade out (at the end of each scene)")
+            isChecked = fuFadeOn
+            setOnCheckedChangeListener { _, c -> fuFadeOn = c }
+        })
+        layout.addView(Button(this).apply {
+            text = t("Fairuse နဲ့ ထုတ်မယ်", "Export with Fairuse")
+            glassBtn(this, 0xFF8E24AA.toInt())
+            setOnClickListener { fairuseExport() }
+        })
+        layout.addView(Button(this).apply {
+            text = t("Save (Fairuse ဗီဒီယို → Gallery)", "Save (Fairuse video → Gallery)")
+            setOnClickListener { saveVideoFile(File(filesDir, "fairuse.mp4"), "fairuse_") }
+        })
         createPreview()
         buildSubtitleUi(layout)
 
@@ -2035,8 +2064,8 @@ Format:
         return arr
     }
 
-    private fun saveToGallery(src: File): String {
-        val name = "recap_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+    private fun saveToGallery(src: File, prefix: String = "recap_"): String {
+        val name = prefix + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, name)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -2048,23 +2077,240 @@ Format:
         contentResolver.openOutputStream(uri)!!.use { o -> src.inputStream().use { it.copyTo(o) } }
         val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
         contentResolver.update(uri, done, null, null)
-        src.delete()
         return t("Gallery ထဲ သိမ်းပြီးပါပြီ ✅\nMovies/Recap/$name", "Saved to Gallery ✅\nMovies/Recap/$name")
     }
 
-    // Runs on the worker thread. Android 10+: save to Gallery automatically; older: ask for a place.
+    // worker thread ပေါ်မှာ run သည်။ Gallery ထဲ အလိုအလျောက် မသိမ်းတော့ဘဲ app ထဲမှာပဲ သိမ်းထားသည်
     private fun finishExport(out: File, label: String): String {
         val mb = out.length() / 1024 / 1024
+        return t(
+            "$label $mb MB\nApp ထဲမှာ သိမ်းထားပါတယ်။ Gallery ထဲ ထည့်ချင်ရင် Save ခလုတ်ကို နှိပ်ပါ",
+            "$label $mb MB\nKept inside the app. Tap Save to put it in the Gallery"
+        )
+    }
+
+    private var pendingSave: File? = null
+
+    private fun saveVideoFile(f: File, prefix: String) {
+        if (busy) {
+            status.text = t("အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ", "Busy, please wait")
+            return
+        }
+        if (!f.exists()) {
+            status.text = t("ဒီဗီဒီယို မထုတ်ရသေးပါ", "This video hasn't been exported yet")
+            return
+        }
         if (Build.VERSION.SDK_INT >= 29) {
-            return try {
-                "$label $mb MB\n" + saveToGallery(out)
+            runJob(t("Gallery ထဲ သိမ်းနေသည်...", "Saving to Gallery...")) {
+                try {
+                    saveToGallery(f, prefix)
+                } catch (e: Throwable) {
+                    runOnUiThread {
+                        pendingSave = f
+                        askSaveVideo()
+                    }
+                    t("Gallery ထဲ မသိမ်းနိုင်လို့ နေရာ ရွေးပါ (${e.message})", "Couldn't save to Gallery, choose a place (${e.message})")
+                }
+            }
+        } else {
+            pendingSave = f
+            askSaveVideo()
+        }
+    }
+
+    private fun loadOutSpans(): List<Seg> {
+        val f = File(filesDir, "recap_spans.json")
+        return try {
+            if (!f.exists()) emptyList() else {
+                val arr = JSONArray(f.readText())
+                List(arr.length()) {
+                    val o = arr.getJSONObject(it)
+                    Seg(o.getDouble("s"), o.getDouble("e"), o.getString("t"))
+                }
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private var fuFadeOn = true
+
+    // Fairuse ပုံစံ: ရုပ်အရှင် ၃စက္ကန့် → ပုံသေ zoom ၄စက္ကန့် → slow motion ၃စက္ကန့် → ပုံသေ zoom ၄စက္ကန့်
+    private fun fairuseExport() {
+        val uri = videoUri
+        if (uri == null) {
+            status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
+            return
+        }
+        val outSpans = loadOutSpans()
+        if (busy || !audioFile().exists() || outSpans.isEmpty()) {
+            status.text = t("ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ", "Generate the voice first")
+            return
+        }
+        if (vidW <= 0 || vidH <= 0 || durMs <= 0) {
+            status.text = t("ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ပြန်နှိပ်ပါ", "Video info isn't loaded yet. Wait a moment and tap again")
+            return
+        }
+        stopPlayer()
+        stopPlay()
+        val used = prefs.getFloat("speed", 1f).toDouble()
+        val ed = edit.copy()
+        val outSz = ed.outSize(vidW, vidH)
+        val tmp = File(cacheDir, "fairuse_burn.mp4")
+        tmp.delete()
+        File(filesDir, "fairuse.mp4").delete()
+        val fade = fuFadeOn
+        busy = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        status.text = t("Fairuse ပြကွက်တွေ ပြင်ဆင်နေသည်...", "Preparing Fairuse scenes...")
+        worker.execute {
+            val frames = HashMap<Int, File>()
+            try {
+                val wavSec = maxOf((audioFile().length() - 44) / 88200.0, outSpans.last().end)
+                val pieces = FairusePlan.build(
+                    outSpans.map { it.start },
+                    outSpans.map { it.start * used },
+                    wavSec,
+                    durMs / 1000.0
+                )
+                if (pieces.isEmpty()) throw IllegalStateException(t("ပြကွက် မရှိပါ", "No scenes"))
+                val r = MediaMetadataRetriever()
+                r.setDataSource(this, uri)
+                try {
+                    for (p in pieces) {
+                        if (p.kind != 1) continue
+                        val key = Math.round(p.frameAt * 1000).toInt()
+                        if (frames.containsKey(key)) continue
+                        val bmp = r.getFrameAtTime(key * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                            ?: throw IllegalStateException(t("ပုံသေ frame မယူနိုင်ပါ", "Couldn't grab a still frame"))
+                        val f = File(cacheDir, "fu_$key.jpg")
+                        java.io.FileOutputStream(f).use { o -> bmp.compress(Bitmap.CompressFormat.JPEG, 92, o) }
+                        bmp.recycle()
+                        frames[key] = f
+                    }
+                } finally {
+                    r.release()
+                }
+                runOnUiThread { startFairuse(uri, pieces, frames, ed, outSz, outSpans, tmp, fade) }
             } catch (e: Throwable) {
-                runOnUiThread { askSaveVideo() }
-                t("$label $mb MB\nGallery ထဲ မသိမ်းနိုင်လို့ နေရာ ရွေးပါ (${e.message})", "$label $mb MB\nCouldn't save to Gallery, choose a place (${e.message})")
+                runOnUiThread {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    busy = false
+                    status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌\n${e.javaClass.simpleName}: ${e.message}")
+                }
             }
         }
-        runOnUiThread { askSaveVideo() }
-        return t("$label $mb MB\nသိမ်းမယ့်နေရာ ရွေးပါ", "$label $mb MB\nChoose where to save")
+    }
+
+    private fun startFairuse(
+        uri: Uri,
+        pieces: List<FuPiece>,
+        frames: Map<Int, File>,
+        ed: EditState,
+        outSz: IntArray,
+        outSpans: List<Seg>,
+        tmp: File,
+        fade: Boolean
+    ) {
+        try {
+            val items = ArrayList<EditedMediaItem>()
+            val ends = ArrayList<Long>()
+            var acc = 0L
+            for (p in pieces) {
+                val ms = Math.round(p.outDur * 1000)
+                val vfx = ArrayList<androidx.media3.common.Effect>()
+                if (p.kind == 2) vfx.add(SpeedChangeEffect(0.5f))
+                if (ed.needsVideoEffect()) vfx.add(EditEffect(ed))
+                if (p.kind == 1) {
+                    vfx.add(ZoomIn(ms * 1000L, 1.2f))
+                    val key = Math.round(p.frameAt * 1000).toInt()
+                    items.add(
+                        EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(frames[key]!!)))
+                            .setDurationUs(ms * 1000L)
+                            .setFrameRate(30)
+                            .setRemoveAudio(true)
+                            .setEffects(Effects(emptyList<AudioProcessor>(), vfx))
+                            .build()
+                    )
+                } else {
+                    val clip = MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(Math.round(p.srcStart * 1000))
+                        .setEndPositionMs(Math.round((p.srcStart + p.srcDur) * 1000))
+                        .build()
+                    items.add(
+                        EditedMediaItem.Builder(MediaItem.Builder().setUri(uri).setClippingConfiguration(clip).build())
+                            .setRemoveAudio(true)
+                            .setEffects(Effects(emptyList<AudioProcessor>(), vfx))
+                            .build()
+                    )
+                }
+                acc += ms * 1000L
+                if (p.segEnd) ends.add(acc)
+            }
+            val overlay = SubOverlay(outSpans, outSz[0], outSz[1], style.copy(), ed, 1.0)
+            val overlays = ArrayList<TextureOverlay>()
+            if (fade) overlays.add(FadeOverlay(ends, 400_000L, 250_000L))
+            overlays.add(overlay)
+            val comp = Composition.Builder(listOf(EditedMediaItemSequence(items)))
+                .setEffects(
+                    Effects(
+                        emptyList<AudioProcessor>(),
+                        listOf<androidx.media3.common.Effect>(
+                            Presentation.createForWidthAndHeight(outSz[0], outSz[1], Presentation.LAYOUT_SCALE_TO_FIT),
+                            OverlayEffect(ImmutableList.copyOf(overlays))
+                        )
+                    )
+                )
+                .build()
+            val tf = Transformer.Builder(this)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        transformer = null
+                        busy = false
+                        runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
+                            val out = File(filesDir, "fairuse.mp4")
+                            out.delete()
+                            VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp), audioFile(), out, 1.0)
+                            tmp.delete()
+                            frames.values.forEach { it.delete() }
+                            finishExport(out, t("Fairuse ဗီဒီယို ပြီးပါပြီ ✅", "Fairuse video is done ✅"))
+                        }
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException
+                    ) {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        transformer = null
+                        busy = false
+                        status.text = t("မအောင်မြင်ပါ ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}", "Failed ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}")
+                    }
+                })
+                .build()
+            transformer = tf
+            tf.start(comp, tmp.absolutePath)
+            val holder = ProgressHolder()
+            val handler = Handler(Looper.getMainLooper())
+            val poll = object : Runnable {
+                override fun run() {
+                    if (transformer !== tf) return
+                    if (tf.getProgress(holder) != Transformer.PROGRESS_STATE_NOT_STARTED) {
+                        status.text = t("Fairuse ထုတ်နေသည်... ${holder.progress}%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)", "Fairuse rendering... ${holder.progress}%\n(Keep the phone screen on)")
+                    }
+                    handler.postDelayed(this, 500)
+                }
+            }
+            handler.postDelayed(poll, 500)
+        } catch (e: Throwable) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            transformer = null
+            busy = false
+            status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌\n${e.javaClass.simpleName}: ${e.message}")
+        }
     }
 
     private fun clearVideo() {
@@ -2091,6 +2337,8 @@ Format:
         videoInfo.text = t("ဗီဒီယို မရွေးရသေးပါ", "No video selected")
         File(filesDir, "recap.mp4").delete()
         File(cacheDir, "burn.mp4").delete()
+        File(filesDir, "fairuse.mp4").delete()
+        File(cacheDir, "fairuse_burn.mp4").delete()
         status.text = t("ဗီဒီယို ဖယ်ပြီးပါပြီ ✅ (ဖုန်းထဲက မူရင်းဖိုင်ကို မဖျက်ပါဘူး)", "Video removed ✅ (the original file on your phone is not deleted)")
     }
 
@@ -2098,7 +2346,7 @@ Format:
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "video/mp4"
-            putExtra(Intent.EXTRA_TITLE, "recap.mp4")
+            putExtra(Intent.EXTRA_TITLE, pendingSave?.name ?: "recap.mp4")
         }
         startActivityForResult(intent, saveVideoCode)
     }
@@ -2216,7 +2464,7 @@ Format:
             val uri = data?.data ?: return
             runJob(t("ဗီဒီယို သိမ်းနေသည်...", "Saving video...")) {
                 contentResolver.openOutputStream(uri)!!.use { out ->
-                    File(filesDir, "recap.mp4").inputStream().use { it.copyTo(out) }
+                    (pendingSave ?: File(filesDir, "recap.mp4")).inputStream().use { it.copyTo(out) }
                 }
                 t("ဗီဒီယို သိမ်းပြီးပါပြီ ✅", "Video saved ✅")
             }
