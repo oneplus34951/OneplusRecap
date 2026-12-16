@@ -380,6 +380,15 @@ Format:
         }
         input = EditText(this).apply {
             hint = t("Gemini ပေးတဲ့ JSON ကို ဒီမှာ paste လုပ်ပါ", "Paste the Gemini JSON here")
+            setOnFocusChangeListener { v, hasFocus ->
+                if (hasFocus) {
+                    v.postDelayed({
+                        v.requestRectangleOnScreen(
+                            android.graphics.Rect(0, 0, v.width, v.height + dp(160)), false
+                        )
+                    }, 350)
+                }
+            }
             minLines = 6
             gravity = Gravity.TOP
         }
@@ -672,6 +681,14 @@ Format:
         root.addView(targetRow)
         root.addView(buildPlayRow())
         root.addView(status)
+        // control တစ်ခုနဲ့တစ်ခု မကပ်အောင် အကွာအဝေး ထည့်ပေး
+        for (i in 0 until layout.childCount) {
+            val child = layout.getChildAt(i)
+            val lp = child.layoutParams as? LinearLayout.LayoutParams ?: continue
+            if (lp.topMargin < dp(5)) lp.topMargin = dp(5)
+            if (lp.bottomMargin < dp(5)) lp.bottomMargin = dp(5)
+            child.layoutParams = lp
+        }
         scroll = ScrollView(this)
         scroll.addView(layout)
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -1643,7 +1660,10 @@ Format:
     }
 
     private fun section(layout: LinearLayout, title: String): View {
-        val v = label("━━ $title ━━").apply { textSize = 18f }
+        val v = label("━━ $title ━━").apply {
+            textSize = 19f
+            setPadding(0, dp(28), 0, dp(10))
+        }
         layout.addView(v)
         return v
     }
@@ -2517,7 +2537,10 @@ Format:
                 thumbLogoCy = logoCy
             }
         }
-        layout.addView(thumbView)
+        val thumbW = (resources.displayMetrics.widthPixels * 0.74f).toInt()
+        layout.addView(thumbView, LinearLayout.LayoutParams(
+            thumbW, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.CENTER_HORIZONTAL })
         layout.addView(Button(this).apply {
             text = t("ဇာတ်ကွက် ပုံများ ထုတ်မယ် (၈ ပုံ)", "Extract scene frames (8)")
             glassBtn(this, 0xFF00897B.toInt())
@@ -2536,6 +2559,15 @@ Format:
         refreshThumbTitles()
         thumbTitleInput = EditText(this).apply {
             hint = t("Thumbnail ခေါင်းစဉ် (ကိုယ်တိုင်လည်း ရေးနိုင်)", "Thumbnail title (or type your own)")
+            setOnFocusChangeListener { v, hasFocus ->
+                if (hasFocus) {
+                    v.postDelayed({
+                        v.requestRectangleOnScreen(
+                            android.graphics.Rect(0, 0, v.width, v.height + dp(160)), false
+                        )
+                    }, 350)
+                }
+            }
             setText(thumbTitle)
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(e: Editable?) {
