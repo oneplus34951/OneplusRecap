@@ -354,7 +354,7 @@ Format:
     }
 
     private fun buildUi(first: Boolean) {
-        val prevInput = if (::input.isInitialized) input.text.toString() else ""
+        val prevInput = if (::input.isInitialized) input.text.toString() else (prefs.getString("input", "") ?: "")
         val prevVideoInfo = if (::videoInfo.isInitialized) videoInfo.text.toString() else null
         val prevStatus = if (::status.isInitialized) status.text.toString() else null
         val prevFrame = if (::preview.isInitialized) preview.frame else null
@@ -1175,6 +1175,7 @@ Format:
     else t(langNames[langIdx()] + " နဲ့ ဖတ်မယ်", "Read in " + langNames[langIdx()])
 
     private fun speakEnglish() {
+        prefs.edit().putString("input", cleanInput()).apply()
         stopPlayer()
         val now = speed
         val rate = voiceSpeed.toFloat()
@@ -1245,6 +1246,7 @@ Format:
             )
             return
         }
+        prefs.edit().putString("input", cleanInput()).apply()
         stopPlayer()
         val text = textToRead()
         val now = speed
@@ -2323,6 +2325,7 @@ Format:
             return
         }
         input.setText("")
+        prefs.edit().remove("input").apply()
         sampleText = t("စာတန်း နမူနာ", "Sample subtitle")
         preview.sample = sampleText
         preview.invalidate()
@@ -2478,10 +2481,18 @@ Format:
             status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
             return
         }
-        val outSpans = loadOutSpans()
-        if (busy || !audioFile().exists() || outSpans.isEmpty()) {
+        if (busy) return
+        if (!audioFile().exists()) {
             status.text = t("ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ", "Generate the voice first")
             return
+        }
+        var outSpans = loadOutSpans()
+        // segment အချိန် မရှိရင်လည်း (JSON မပါဘဲ အသံထုတ်ထားတာ) အသံတစ်ပိုင်းလုံးကို
+        // ဗီဒီယိုတစ်ပိုင်းလုံးနဲ့ ညှိပြီး Fairuse ထုတ်လို့ရအောင် fallback လုပ်တယ်
+        val spanFallback = outSpans.isEmpty()
+        if (spanFallback) {
+            val wavDur = maxOf((audioFile().length() - 44) / 88200.0, 0.1)
+            outSpans = listOf(Seg(0.0, wavDur, ""))
         }
         if (vidW <= 0 || vidH <= 0 || durMs <= 0) {
             status.text = t("ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ပြန်နှိပ်ပါ", "Video info isn't loaded yet. Wait a moment and tap again")
@@ -2505,7 +2516,11 @@ Format:
             val frames = HashMap<Int, File>()
             try {
                 val wavSec = maxOf((audioFile().length() - 44) / 88200.0, outSpans.last().end)
-                val (srcStarts, srcEnds) = loadSrcTimes(outSpans, used)
+                val (srcStarts, srcEnds) = if (spanFallback) {
+                    Pair(listOf(0.0), listOf(durMs / 1000.0))
+                } else {
+                    loadSrcTimes(outSpans, used)
+                }
                 // segment slot ဆုံးချိန် = နောက် segment စချိန် (အသံဆုံးချိန် မဟုတ်)။
                 // အသံဆုံးချိန်နဲ့ တွက်ရင် narration မြန်နှုန်းကို ပိုတွက်မိပြီး scene လွဲတယ်။
                 val slotEnds = outSpans.indices.map { i ->
