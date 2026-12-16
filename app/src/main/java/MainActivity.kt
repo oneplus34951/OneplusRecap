@@ -2545,10 +2545,9 @@ Format:
                     r.release()
                 }
                 runOnUiThread {
-                    val slowFiles = HashMap<Int, File>()
                     val slowIdx = pieces.indices.filter { pieces[it].kind == 2 }
-                    prepSlow(uri, pieces, slowIdx, 0, slowFiles, ed) {
-                        startFairusePass1(uri, pieces, frames, slowFiles, ed, outSz, outSpans, tmp1, tmp2, fade)
+                    prepSlowAll(uri, pieces, slowIdx) { slowFile, slowOffsets ->
+                        startFairusePass1(uri, pieces, frames, slowFile, slowOffsets, ed, outSz, outSpans, tmp1, tmp2, fade)
                     }
                 }
             } catch (e: Throwable) {
@@ -2604,43 +2603,50 @@ Format:
         handler.postDelayed(poll, 500)
     }
 
-    // slow motion ပြကွက်တစ်ခုချင်းကို ဖြတ်ယူပြီး timestamp ကို ၂ ဆဆွဲဆန့် (re-encode မလုပ်)
-    private fun prepSlow(
+    // slow motion ပြကွက်အားလုံးကို Transformer တစ်ခါတည်းနဲ့ ဆက်ပေါင်းထုတ်ပြီး
+    // timestamp ကို ၂ ဆဆွဲဆန့်တယ် (တစ်ခုချင်း ထုတ်ရင် အရမ်းကြာလို့)။
+    // ပြီးရင် pass 1 က အဲဒီ file ထဲကနေ offset အလိုက် ဖြတ်ယူတယ်။
+    private fun prepSlowAll(
         uri: Uri,
         pieces: List<FuPiece>,
         idx: List<Int>,
-        k: Int,
-        out: HashMap<Int, File>,
-        ed: EditState,
-        then: () -> Unit
+        then: (File?, Map<Int, Double>) -> Unit
     ) {
-        if (k >= idx.size) {
-            then()
+        if (idx.isEmpty()) {
+            then(null, emptyMap())
             return
         }
         try {
-            val p = pieces[idx[k]]
-            val raw = File(cacheDir, "fu_raw_$k.mp4")
+            val items = idx.map { i ->
+                val p = pieces[i]
+                val clip = MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(Math.round(p.srcStart * 1000))
+                    .setEndPositionMs(Math.round((p.srcStart + p.srcDur) * 1000))
+                    .build()
+                EditedMediaItem.Builder(MediaItem.Builder().setUri(uri).setClippingConfiguration(clip).build())
+                    .setRemoveAudio(true)
+                    .build()
+            }
+            val offsets = HashMap<Int, Double>()
+            var acc = 0.0
+            for (i in idx) {
+                offsets[i] = acc * 2.0
+                acc += pieces[i].srcDur
+            }
+            val raw = File(cacheDir, "fu_slow_raw.mp4")
             raw.delete()
-            val clip = MediaItem.ClippingConfiguration.Builder()
-                .setStartPositionMs(Math.round(p.srcStart * 1000))
-                .setEndPositionMs(Math.round((p.srcStart + p.srcDur) * 1000))
-                .build()
-            val item = EditedMediaItem.Builder(MediaItem.Builder().setUri(uri).setClippingConfiguration(clip).build())
-                .setRemoveAudio(true)
-                .build()
+            val comp = Composition.Builder(listOf(EditedMediaItemSequence(items))).build()
             runTransformer(
-                t("Slow motion ပြင်ဆင်နေသည် ${k + 1}/${idx.size}...", "Preparing slow motion ${k + 1}/${idx.size}..."),
-                { it.start(item, raw.absolutePath) }
+                t("Slow motion ပြင်ဆင်နေသည် (${idx.size} ပြကွက်)...", "Preparing slow motion (${idx.size} scenes)..."),
+                { it.start(comp, raw.absolutePath) }
             ) {
                 worker.execute {
                     try {
-                        val slow = File(cacheDir, "fu_slow_$k.mp4")
+                        val slow = File(cacheDir, "fu_slow_all.mp4")
                         slow.delete()
                         stretchVideo(raw, slow, 2.0)
                         raw.delete()
-                        out[idx[k]] = slow
-                        runOnUiThread { prepSlow(uri, pieces, idx, k + 1, out, ed, then) }
+                        runOnUiThread { then(slow, offsets) }
                     } catch (e: Throwable) {
                         runOnUiThread { fairuseFail(e) }
                     }
@@ -2699,7 +2705,8 @@ Format:
         uri: Uri,
         pieces: List<FuPiece>,
         frames: Map<Int, File>,
-        slowFiles: Map<Int, File>,
+        slowFile: File?,
+        slowOffsets: Map<Int, Double>,
         ed: EditState,
         outSz: IntArray,
         outSpans: List<Seg>,
@@ -2730,13 +2737,14 @@ Format:
                             .build()
                     )
                 } else if (p.kind == 2) {
+                    val off = slowOffsets[pi] ?: 0.0
                     val clip = MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(0)
-                        .setEndPositionMs(Math.round(p.srcDur * 2.0 * 1000))
+                        .setStartPositionMs(Math.round(off * 1000))
+                        .setEndPositionMs(Math.round((off + p.srcDur * 2.0) * 1000))
                         .build()
                     items.add(
                         EditedMediaItem.Builder(
-                            MediaItem.Builder().setUri(Uri.fromFile(slowFiles[pi]!!)).setClippingConfiguration(clip).build()
+                            MediaItem.Builder().setUri(Uri.fromFile(slowFile!!)).setClippingConfiguration(clip).build()
                         )
                             .setRemoveAudio(true)
                             .setEffects(Effects(emptyList<AudioProcessor>(), vfx))
@@ -2772,7 +2780,7 @@ Format:
                 { it.start(comp, tmp1.absolutePath) }
             ) {
                 frames.values.forEach { it.delete() }
-                slowFiles.values.forEach { it.delete() }
+                slowFile?.delete()
                 startFairusePass2(tmp1, tmp2, outSz, outSpans, ed, ends, fade)
             }
         } catch (e: Throwable) {
