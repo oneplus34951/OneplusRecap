@@ -214,7 +214,8 @@ class MainActivity : Activity() {
         center.addView(logoView, LinearLayout.LayoutParams(dp(220), dp(220)))
         val welcome = TextView(this).apply {
             text = "Welcome to CineCut"
-            textSize = 28f
+            textSize = 26f
+            setSingleLine(true)
             setTextColor(0xFFFFC107.toInt())
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -222,9 +223,28 @@ class MainActivity : Activity() {
             setPadding(0, dp(18), 0, 0)
             setShadowLayer(12f, 0f, 0f, 0xFFFF8F00.toInt())
         }
-        center.addView(welcome)
+        center.addView(welcome, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        val byLine = TextView(this).apply {
+            text = "By SOE MIN OO"
+            textSize = 16f
+            setSingleLine(true)
+            setTextColor(0xFFFFC107.toInt())
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            alpha = 0f
+            letterSpacing = 0.18f
+            setPadding(0, dp(8), 0, 0)
+            setShadowLayer(10f, 0f, 0f, 0xFFFF8F00.toInt())
+        }
+        center.addView(byLine, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
         overlay.addView(center, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.CENTER
         ))
@@ -234,6 +254,7 @@ class MainActivity : Activity() {
         ))
         logoView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(1200).start()
         welcome.animate().alpha(1f).setStartDelay(900).setDuration(1500).start()
+        byLine.animate().alpha(1f).setStartDelay(1600).setDuration(1500).start()
         var done = false
         fun finish() {
             if (done) return
