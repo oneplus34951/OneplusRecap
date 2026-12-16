@@ -216,7 +216,7 @@ Rules:
 - Split the narration into segments that follow the scenes of the video. Start a new segment every time the action, emotion, person or location on screen changes, so the narration always matches what is visible.
 - Each segment is 4 to 9 seconds long.
 - "start" is the exact moment in the video when the action or emotion described in the text begins, and "end" is when it ends. For example, if the text says she gets angry, "start" must be the moment her anger becomes visible, not earlier or later.
-- The text of a segment must describe only what is happening on screen during that segment (the visible action and emotion), not events before or after it. Do not mention anything that is not visible yet.
+- The text of a segment must describe only what is happening on screen during that segment (the visible action and emotion), not events before or after it. Do not mention anything that is not visible yet. If several things happen in one segment, mention them in the same order they appear on screen.
 - "start" and "end" are numbers in seconds (for example 12.5). Segments must not overlap and must follow in order.
 - $lenLine
 - The "text" of every segment must be in $outLang only.
@@ -606,8 +606,8 @@ Format:
         layout.addView(label("━━ Fairuse ━━"))
         layout.addView(TextView(this).apply {
             text = t(
-                "Scene 1: ရုပ်အရှင် ၃.၅s → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၄s → fade။ Scene 2: နောက်ပြကွက် slow motion ၃s → နောက်ဆုံးပုံ ၃s → fade။ Scene 3: နောက်ပြကွက် Flip → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၃s → fade။ Narration နဲ့ scene ကိုက်အောင် ပြကွက်တိုင်းကို အဲဒီအချိန် scene က စပြပါတယ်။ Logo၊ စာတန်း၊ border က zoom မလိုက်ဘဲ နေရာမှာ ကျန်ပါတယ်",
-                "Scene 1: live 3.5s → last frame slow zoom 4s → fade. Scene 2: next scene slow motion 3s → last frame 3s → fade. Scene 3: next scene flipped → last frame slow zoom 3s → fade. Each scene starts at the moment the narration describes, so voice and picture match. Logo, subtitles and border stay in place"
+                "Scene 1: ရုပ်အရှင် ၃.၅s → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၂.၅s → fade။ Scene 2: နောက်ပြကွက် slow motion ၃s → နောက်ဆုံးပုံ ၂.၅s → fade။ Scene 3: နောက်ပြကွက် Flip → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၂.၅s → fade။ Narration နဲ့ scene ကိုက်အောင် ပြကွက်တိုင်းကို အဲဒီအချိန် scene က စပြပါတယ်။ Logo၊ စာတန်း၊ border က zoom မလိုက်ဘဲ နေရာမှာ ကျန်ပါတယ်",
+                "Scene 1: live 3.5s → last frame slow zoom 2.5s → fade. Scene 2: next scene slow motion 3s → last frame 2.5s → fade. Scene 3: next scene flipped → last frame slow zoom 2.5s → fade. Each scene starts at the moment the narration describes, so voice and picture match. Logo, subtitles and border stay in place"
             )
             textSize = 13f
         })
@@ -2506,9 +2506,21 @@ Format:
             try {
                 val wavSec = maxOf((audioFile().length() - 44) / 88200.0, outSpans.last().end)
                 val (srcStarts, srcEnds) = loadSrcTimes(outSpans, used)
+                // segment slot ဆုံးချိန် = နောက် segment စချိန် (အသံဆုံးချိန် မဟုတ်)။
+                // အသံဆုံးချိန်နဲ့ တွက်ရင် narration မြန်နှုန်းကို ပိုတွက်မိပြီး scene လွဲတယ်။
+                val slotEnds = outSpans.indices.map { i ->
+                    if (i < outSpans.size - 1) outSpans[i + 1].start
+                    else minOf(
+                        wavSec,
+                        maxOf(
+                            outSpans[i].end,
+                            outSpans[i].start + (srcEnds[i] - srcStarts[i]) / used
+                        )
+                    )
+                }
                 val pieces = FairusePlan.build(
                     outSpans.map { it.start },
-                    outSpans.map { it.end },
+                    slotEnds,
                     srcStarts,
                     srcEnds,
                     wavSec,
@@ -2705,6 +2717,8 @@ Format:
                 val e = if (p.inv) edInv else ed
                 val vfx = ArrayList<androidx.media3.common.Effect>()
                 if (e.needsVideoEffect()) vfx.add(EditEffect(e))
+                // narration မြန်နှုန်းအတိုင်း scene ကိုပါ ပြမှ အချိန်ကိုက်�တယ်
+                if (p.kind != 1 && Math.abs(p.speed - 1f) > 0.01f) vfx.add(SpeedChangeEffect(p.speed))
                 if (p.kind == 1) {
                     vfx.add(ZoomIn(ms * 1000L, p.zoomTo))
                     items.add(
@@ -2718,7 +2732,7 @@ Format:
                 } else if (p.kind == 2) {
                     val clip = MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(0)
-                        .setEndPositionMs(ms)
+                        .setEndPositionMs(Math.round(p.srcDur * 2.0 * 1000))
                         .build()
                     items.add(
                         EditedMediaItem.Builder(

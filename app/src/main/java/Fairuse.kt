@@ -16,15 +16,16 @@ class FuPiece(
     val frameAt: Double,    // ပုံသေ ယူမယ့်အချိန် (kind 1)
     val inv: Boolean,       // Flip setting ကို ပြောင်းပြန်လုပ်မလား (scene 3)
     val zoomTo: Float,      // ပုံသေ zoom in အဆုံးအချိုး (1.0 = မချဲ့)
-    val segEnd: Boolean     // ဒီပြကွက်ပြီးရင် fade out လုပ်မလား
+    val segEnd: Boolean,    // ဒီပြကွက်ပြီးရင် fade out လုပ်မလား
+    val speed: Float = 1f   // ပြသမြန်နှုန်း (narration မြန်နှုန်းနဲ့ ညှိဖို့)
 )
 
 object FairusePlan {
     const val LIVE = 3.5          // ရုပ်အရှင် ၃-၄ စက္ကန့်
-    const val FREEZE_1 = 4.0      // scene 1: နောက်ဆုံးပုံ zoom in
+    const val FREEZE_1 = 2.5      // scene 1: နောက်ဆုံးပုံ zoom in
     const val SLOW_OUT = 3.0      // scene 2: slow motion (ထွက်ချိန်)၊ မူရင်းက ထက်ဝက်
-    const val FREEZE_2 = 3.0      // scene 2: နောက်ဆုံးပုံ (မချဲ့)
-    const val FREEZE_3 = 3.0      // scene 3: Flip ပြီး နောက်ဆုံးပုံ zoom in
+    const val FREEZE_2 = 2.5      // scene 2: နောက်ဆုံးပုံ (မချဲ့)
+    const val FREEZE_3 = 2.5      // scene 3: Flip ပြီး နောက်ဆုံးပုံ zoom in
     const val ZOOM = 1.35f
     const val MIN_PIECE = 0.4
 
@@ -38,7 +39,10 @@ object FairusePlan {
      * မူရင်းအချိန် (anchor) က ယူတယ်။ ပုံသေ/slow motion ကြောင့် source က
      * နောက်ကျသွားတာကို ပြကွက်အသစ်စတိုင်း ပြန်ညှိပေးလို့ "သစ်ခုတ်နေတယ်"
      * လို့ ဖတ်နေချိန်မှာ သစ်ခုတ်တဲ့ scene ကိုပဲ ပြတယ်။
-     * outStarts/outEnds = voice timeline ပေါ်က segment အချိန်၊
+     * ရုပ်အရှင် ပြကွက်ကိုလည်း narration မြန်နှုန်း (rate) အတိုင်း ပြတယ်၊
+     * မဟုတ်ရင် narration က မြန်ပြီး scene က နောက်ကျသွားတယ်။
+     * outStarts/outEnds = voice timeline ပေါ်က segment slot အချိန်
+     * (အသံဆုံးချိန် မဟုတ်၊ နောက် segment စချိန်အထိ)၊
      * srcStarts/srcEnds = မူရင်းဗီဒီယိုထဲက အဲဒီ segment ရဲ့ အချိန်။
      */
     fun build(
@@ -55,7 +59,7 @@ object FairusePlan {
             if (rem < 0.05) continue
             val outDurSeg = maxOf(outEnds[i] - outStarts[i], 0.01)
             val srcDurSeg = srcEnds[i] - srcStarts[i]
-            val rate = if (srcDurSeg > 0.01) srcDurSeg / outDurSeg else 1.0
+            val rate = (if (srcDurSeg > 0.01) srcDurSeg / outDurSeg else 1.0).coerceIn(0.5, 3.0)
             // narration လက်ရှိရောက်နေတဲ့ မူရင်းအချိန်
             fun anchor(): Double {
                 val curOut = b - rem
@@ -74,15 +78,16 @@ object FairusePlan {
             fun endScene() {
                 if (pieces.size > first) {
                     val l = pieces.removeAt(pieces.size - 1)
-                    pieces.add(FuPiece(l.kind, l.srcStart, l.srcDur, l.outDur, l.frameAt, l.inv, l.zoomTo, true))
+                    pieces.add(FuPiece(l.kind, l.srcStart, l.srcDur, l.outDur, l.frameAt, l.inv, l.zoomTo, true, l.speed))
                 }
             }
             while (rem > 0.02) {
                 // ---- Scene 1 ----
-                var d = minOf(take(LIVE), videoDur)
-                val aS = place(anchor(), d)
-                val aE = aS + d
-                pieces.add(FuPiece(0, aS, d, d, 0.0, false, 1f, false))
+                val d = take(LIVE)
+                val aDur = minOf(d * rate, videoDur)
+                val aS = place(anchor(), aDur)
+                val aE = aS + aDur
+                pieces.add(FuPiece(0, aS, aDur, d, 0.0, false, 1f, false, rate.toFloat()))
                 rem -= d
                 if (rem > 0.02) {
                     val f = take(FREEZE_1)
@@ -93,11 +98,11 @@ object FairusePlan {
                 if (rem <= 0.02) break
                 // ---- Scene 2 (slow motion) ----
                 val s = take(SLOW_OUT)
-                val sd = minOf(s / 2.0, videoDur)
+                val sd = minOf(s * rate / 2.0, videoDur)
                 val bS = place(anchor(), sd)
                 val bE = bS + sd
-                pieces.add(FuPiece(2, bS, sd, sd * 2.0, 0.0, false, 1f, false))
-                rem -= sd * 2.0
+                pieces.add(FuPiece(2, bS, sd, s, 0.0, false, 1f, false, rate.toFloat()))
+                rem -= s
                 if (rem > 0.02) {
                     val f = take(FREEZE_2)
                     pieces.add(FuPiece(1, 0.0, 0.0, f, maxOf(bS, bE - 0.05), false, 1f, false))
@@ -106,10 +111,11 @@ object FairusePlan {
                 endScene()
                 if (rem <= 0.02) break
                 // ---- Scene 3 (Flip) ----
-                val c = minOf(take(LIVE), videoDur)
-                val cS = place(anchor(), c)
-                val cE = cS + c
-                pieces.add(FuPiece(0, cS, c, c, 0.0, true, 1f, false))
+                val c = take(LIVE)
+                val cDur = minOf(c * rate, videoDur)
+                val cS = place(anchor(), cDur)
+                val cE = cS + cDur
+                pieces.add(FuPiece(0, cS, cDur, c, 0.0, true, 1f, false, rate.toFloat()))
                 rem -= c
                 if (rem > 0.02) {
                     val f = take(FREEZE_3)
