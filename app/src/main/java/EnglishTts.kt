@@ -229,6 +229,11 @@ class EnglishTts(context: Context, private val locale: Locale, voiceName: String
                 if (slot > 0.3 && natural > slot) {
                     val faster = (speechRate * natural / slot).toFloat().coerceAtMost(speechRate * 2.2f)
                     audio = speak(s.text, faster)
+                } else if (slot > 0.3 && natural < slot * 0.8) {
+                    // အသံတိုနေရင် ကွက်ရဲ့ ~92% ပြည့်အောင် ဖြည်းဖြည်း ပြန်ဖတ်
+                    val slower = (speechRate * natural / (slot * 0.92)).toFloat()
+                        .coerceAtLeast(speechRate * 0.55f)
+                    audio = speak(s.text, slower)
                 }
                 val begin = maxOf((s.start * rate).toLong(), written)
                 silence(begin - written)

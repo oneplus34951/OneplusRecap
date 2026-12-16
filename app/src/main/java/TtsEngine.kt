@@ -283,8 +283,15 @@ class TtsEngine(private val modelDir: File, private val voiceFile: File) {
                 val plans = parts.map { plan(it) }
                 val slot = ((s.end - s.start) * RATE / HOP).toInt()
                 val natural = plans.sumOf { frames(it, 1.0) }
-                // အချိန်ကွက်ထက် ရှည်ရင် အများဆုံး ၂ ဆ မြန်အောင်၊ တိုရင် မူလအတိုင်း
-                val scale = minOf(1.0 / voice, slot.toDouble() / natural).coerceIn(0.4, 1.0)
+                // အချိန်ကွက်ထက် ရှည်ရင် မြန်အောင်၊ တိုနေရင် ကွက်ရဲ့ ~92% ပြည့်အောင်
+                // အသံကို ဖြည်းဖြည်းချင်း ဆွဲဆန့်တယ် (အများဆုံး 1.3 ဆ)။
+                // အသံတိတ်ကွက် နည်းမှ narration နဲ့ scene အချိန်ကိုက်တယ်။
+                val fit = slot.toDouble() * 0.92 / natural
+                val scale = if (fit > 1.0 / voice) {
+                    minOf(fit, 1.3)
+                } else {
+                    minOf(1.0 / voice, slot.toDouble() / natural).coerceIn(0.4, 1.0)
+                }
                 val audio = plans.map { render(it, scale) }
                 val begin = maxOf((s.start * RATE).toLong(), written)
                 silence(begin - written)

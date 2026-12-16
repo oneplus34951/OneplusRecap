@@ -201,9 +201,9 @@ class MainActivity : Activity() {
             "Write a Burmese recap narration of the whole video, in natural spoken Burmese that sounds good when read aloud. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
         }
         val lenLine = if (narr != 0) {
-            "Write only as much text as can be read aloud within the segment time (" + langRates[langIdx()] + "). Short sentences are better than long ones."
+            "Write enough text to fill about 90% of the segment time when read aloud (" + langRates[langIdx()] + "), not much shorter and not longer. Short sentences are better than long ones."
         } else {
-            "Write only as much Burmese text as can be read aloud within the segment time. Short sentences are better than long ones."
+            "Write enough Burmese text to fill about 90% of the segment time when read aloud, not much shorter and not longer. If little is happening, describe the visible details and emotion to fill the time naturally. Short sentences are better than long ones."
         }
         val sample = if (narr != 0) langSamples[langIdx()] else "မြန်မာစာသား"
         return """$intro
@@ -446,11 +446,11 @@ Format:
             textSize = 16f
         }
         val voiceBar = SeekBar(this).apply {
-            max = 10
-            progress = Math.round((voiceSpeed - 1.0) / 0.1).toInt().coerceIn(0, 10)
+            max = 13
+            progress = Math.round((voiceSpeed - 0.7) / 0.1).toInt().coerceIn(0, 13)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
-                    voiceSpeed = 1.0 + p * 0.1
+                    voiceSpeed = 0.7 + p * 0.1
                     voiceLabel.text = t("အသံမြန်နှုန်း ${Math.round(voiceSpeed * 10) / 10.0}x", "Voice speed ${Math.round(voiceSpeed * 10) / 10.0}x")
                 }
 
