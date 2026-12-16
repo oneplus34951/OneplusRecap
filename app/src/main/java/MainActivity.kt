@@ -634,7 +634,12 @@ Format:
             text = t("Save (Fairuse ဗီဒီယို → Gallery)", "Save (Fairuse video → Gallery)")
             setOnClickListener { saveVideoFile(File(filesDir, "fairuse.mp4"), "fairuse_") }
         })
-        buildThumbnailUi(layout)
+        layout.addView(label(t("━━ Thumbnail ━━", "━━ Thumbnail ━━")))
+        layout.addView(Button(this).apply {
+            text = t("Thumbnail ထုတ်မယ် ➜", "Make thumbnail ➜")
+            glassBtn(this, 0xFF00897B.toInt())
+            setOnClickListener { openThumbPage(true) }
+        })
         createPreview()
         buildSubtitleUi(layout)
 
@@ -679,7 +684,8 @@ Format:
         root.addView(topRow)
         root.addView(preview)
         root.addView(targetRow)
-        root.addView(buildPlayRow())
+        playRowView = buildPlayRow()
+        root.addView(playRowView)
         root.addView(status)
         // control တစ်ခုနဲ့တစ်ခု မကပ်အောင် အကွာအဝေး ထည့်ပေး
         for (i in 0 until layout.childCount) {
@@ -692,6 +698,23 @@ Format:
         scroll = ScrollView(this)
         scroll.addView(layout)
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        // Thumbnail ကို သီးခြားစာမျက်နှာအဖြစ် ခွဲထား
+        val thumbLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 24, 32, 32)
+        }
+        buildThumbnailUi(thumbLayout)
+        for (i in 0 until thumbLayout.childCount) {
+            val child = thumbLayout.getChildAt(i)
+            val lp = child.layoutParams as? LinearLayout.LayoutParams ?: continue
+            if (lp.topMargin < dp(5)) lp.topMargin = dp(5)
+            if (lp.bottomMargin < dp(5)) lp.bottomMargin = dp(5)
+            child.layoutParams = lp
+        }
+        thumbScroll = ScrollView(this)
+        thumbScroll.addView(thumbLayout)
+        root.addView(thumbScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        applyThumbPage()
         val frame = FrameLayout(this)
         bgImage = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         dimView = View(this)
@@ -2506,9 +2529,42 @@ Format:
     private lateinit var thumbFrameRow: LinearLayout
     private lateinit var thumbTitleBox: LinearLayout
     private lateinit var thumbTitleInput: EditText
+    private var thumbPageOpen = false
+    private lateinit var thumbScroll: ScrollView
+    private lateinit var playRowView: View
 
     // ================= Thumbnail =================
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (thumbPageOpen) {
+            openThumbPage(false)
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    private fun openThumbPage(open: Boolean) {
+        thumbPageOpen = open
+        applyThumbPage()
+    }
+
+    private fun applyThumbPage() {
+        if (!::thumbScroll.isInitialized) return
+        thumbScroll.visibility = if (thumbPageOpen) View.VISIBLE else View.GONE
+        scroll.visibility = if (thumbPageOpen) View.GONE else View.VISIBLE
+        preview.visibility = if (thumbPageOpen) View.GONE else View.VISIBLE
+        targetRow.visibility = if (thumbPageOpen) View.GONE else View.VISIBLE
+        if (::playRowView.isInitialized) {
+            playRowView.visibility = if (thumbPageOpen) View.GONE else View.VISIBLE
+        }
+    }
+
     private fun buildThumbnailUi(layout: LinearLayout) {
+        layout.addView(Button(this).apply {
+            text = t("← ပြန်သွားမယ်", "← Back")
+            glassBtn(this, 0xFF37474F.toInt())
+            setOnClickListener { openThumbPage(false) }
+        })
         layout.addView(label(t("━━ Thumbnail ━━", "━━ Thumbnail ━━")))
         val ratioRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("16:9", "9:16", "1:1").forEachIndexed { i, name ->
