@@ -180,6 +180,70 @@ class MainActivity : Activity() {
         loadStyle()
         TtsEngine.migrateLegacyVoice(modelDir(), voiceFile())
         buildUi(true)
+        showSplash()
+    }
+
+    // App ဝင်ဝင်ချင်း CineCut logo intro (၅ စက္ကန့်၊ ထောက်ရင် ကျော်နိုင်)
+    private fun showSplash() {
+        val decor = window.decorView as FrameLayout
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(0xFF000000.toInt())
+            isClickable = true
+        }
+        themeBitmap?.let { bmp ->
+            overlay.addView(ImageView(this).apply {
+                setImageBitmap(bmp)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                alpha = 0.35f
+            }, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ))
+        }
+        val center = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val logoView = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            alpha = 0f
+            scaleX = 0.7f
+            scaleY = 0.7f
+        }
+        center.addView(logoView, LinearLayout.LayoutParams(dp(220), dp(220)))
+        val welcome = TextView(this).apply {
+            text = "Welcome to CineCut"
+            textSize = 28f
+            setTextColor(0xFFFFC107.toInt())
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            alpha = 0f
+            setPadding(0, dp(18), 0, 0)
+            setShadowLayer(12f, 0f, 0f, 0xFFFF8F00.toInt())
+        }
+        center.addView(welcome)
+        overlay.addView(center, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        ))
+        decor.addView(overlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        logoView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(1200).start()
+        welcome.animate().alpha(1f).setStartDelay(900).setDuration(1500).start()
+        var done = false
+        fun finish() {
+            if (done) return
+            done = true
+            overlay.animate().alpha(0f).setDuration(600).withEndAction {
+                decor.removeView(overlay)
+            }.start()
+        }
+        overlay.setOnClickListener { finish() }
+        overlay.postDelayed({ finish() }, 5000)
     }
 
     private fun buildGeminiPrompt(lang: Int, audioOnly: Boolean = false): String {
