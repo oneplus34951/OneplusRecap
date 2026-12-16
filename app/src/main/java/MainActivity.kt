@@ -1,8 +1,6 @@
 package com.me.recap
 
-import android.Manifest
 import android.app.Activity
-import android.content.pm.PackageManager
 import android.content.ContentValues
 import android.app.AlertDialog
 import android.content.Intent
@@ -91,10 +89,6 @@ class MainActivity : Activity() {
     private val fontCode = 1006
     private val logoCode = 1007
     private val themeCode = 1009
-    private val voiceCode = 1010
-    private val recordPermCode = 1011
-    private var recorder: VoiceRecorder? = null
-    private var recordBtn: Button? = null
     private lateinit var bgImage: ImageView
     private lateinit var dimView: View
     private var themeBitmap: Bitmap? = null
@@ -178,7 +172,6 @@ class MainActivity : Activity() {
         isEn = prefs.getString("lang", "my") == "en"
         EditState.en = isEn
         loadStyle()
-        TtsEngine.migrateLegacyVoice(modelDir(), voiceFile())
         buildUi(true)
     }
 
@@ -389,38 +382,6 @@ Format:
             text = t("Model zip ရွေးမယ်", "Choose model zip")
             setOnClickListener { pickModel() }
         }
-        val downloadBtn = Button(this).apply {
-            text = t("Voice clone engine download လုပ်မယ်", "Download voice clone engine")
-            setOnClickListener { downloadModelPack() }
-        }
-        val cloneScript = TextView(this).apply {
-            text = t(
-                "ကိုယ့်အသံ clone လုပ်ရန် — တိတ်ဆိတ်တဲ့နေရာမှာ ဖုန်းကို ပါးစပ်နဲ့ တစ်ပေလောက်အကွာထားပြီး အောက်ကစာကို recap ဖတ်တဲ့အသံမျိုးနဲ့ ၃၀–၄၅ စက္ကန့်လောက် ဖတ်သွင်းပါ:\n" +
-                    "မင်္ဂလာပါ။ ဒီနေ့တော့ စိတ်ဝင်စားဖို့ကောင်းတဲ့ ဇာတ်လမ်းလေးတစ်ခုကို အကျဉ်းချုပ် ပြောပြပေးသွားမှာပါ။ " +
-                    "ဇာတ်လမ်းရဲ့ အစပိုင်းမှာတော့ အဓိကဇာတ်ကောင်ဟာ သာမန်ဘဝလေးကို ဖြတ်သန်းနေခဲ့ပါတယ်။ " +
-                    "ဒါပေမဲ့ တစ်နေ့မှာတော့ မမျှော်လင့်ထားတဲ့ အဖြစ်အပျက်တစ်ခု ဖြစ်လာခဲ့ပြီး သူ့ဘဝ တစ်ခုလုံး ပြောင်းလဲသွားခဲ့ပါတယ်။ " +
-                    "အခက်အခဲတွေ အများကြီးနဲ့ ရင်ဆိုင်ရပေမဲ့ သူဟာ လက်မလျှော့ဘဲ ကြိုးစားခဲ့ပါတယ်။ " +
-                    "နောက်ဆုံးမှာတော့ ဘာတွေ ဆက်ဖြစ်လာမလဲဆိုတာ အတူတူ ကြည့်လိုက်ကြရအောင်။",
-                "To clone your voice: in a quiet place, hold the phone about a foot from your mouth " +
-                    "and read the Burmese script in the app (switch to Myanmar) in your recap voice for 30-45 seconds. " +
-                    "Or pick a clean recording of your voice with the button below."
-            )
-            textSize = 14f
-        }
-        val recBtn = Button(this).apply {
-            text = if (recorder != null) t("ရပ်မယ်", "Stop")
-            else t("အသံသွင်းမယ် (ကိုယ့်အသံ)", "Record my voice")
-            setOnClickListener { toggleRecord() }
-        }
-        recordBtn = recBtn
-        val pickVoiceBtn = Button(this).apply {
-            text = t("အသံဖိုင် ရွေးမယ်", "Pick voice audio file")
-            setOnClickListener { pickVoiceFile() }
-        }
-        val previewVoiceBtn = Button(this).apply {
-            text = t("ကိုယ့်အသံ စမ်းနားထောင်မယ်", "Preview my cloned voice")
-            setOnClickListener { previewVoice() }
-        }
         val speedLabel = TextView(this).apply {
             text = t(t("မြန်နှုန်း ${Math.round(speed * 10) / 10.0}x", "Speed ${Math.round(speed * 10) / 10.0}x"), "Speed ${Math.round(speed * 10) / 10.0}x")
             textSize = 16f
@@ -582,12 +543,7 @@ Format:
         })
         layout.addView(input)
         layout.addView(rowOf(parseBtn, clearJsonBtn))
-        layout.addView(label(t("ကိုယ့်အသံ Clone (Colab မလိုပါ)", "Clone my voice (no Colab)")))
-        layout.addView(downloadBtn)
         layout.addView(modelBtn)
-        layout.addView(cloneScript)
-        layout.addView(rowOf(recBtn, pickVoiceBtn))
-        layout.addView(previewVoiceBtn)
         layout.addView(speedLabel)
         layout.addView(speedBar)
         layout.addView(voiceLabel)
@@ -604,8 +560,8 @@ Format:
         layout.addView(label("━━ Fairuse ━━"))
         layout.addView(TextView(this).apply {
             text = t(
-                "ရုပ်အရှင် ၃ စက္ကန့် → ပုံသေ zoom in ၄ စက္ကန့် → slow motion ၃ စက္ကန့် → ပုံသေ zoom in ၄ စက္ကန့် ပုံစံနဲ့ ထုတ်မယ်။ Voice နဲ့ ပြကွက် ကိုက်ပြီး logo၊ စာတန်း၊ border က zoom မလိုက်ပါ",
-                "Live 3s → freeze zoom-in 4s → slow motion 3s → freeze zoom-in 4s. Follows the voice; logo, subtitles and border don't zoom"
+                "ရုပ်အရှင် ၃s → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၄s → ရုပ်အရှင် ပြန်ပြ ၃s → Flip ပုံ ဖြည်းဖြည်း zoom ၄s → နောက်ပြကွက် slow motion ၄s → နောက်ဆုံးပုံ ၃s → fade out။ Logo၊ စာတန်း၊ border က zoom မလိုက်ဘဲ နေရာမှာ ကျန်ပါတယ်",
+                "Live 3s → last frame slow zoom 4s → replay 3s → flipped frame slow zoom 4s → next scene slow motion 4s → last frame 3s → fade out. Logo, subtitles and border stay in place"
             )
             textSize = 13f
         })
@@ -693,24 +649,14 @@ Format:
         playBtn.text = if (playing) "⏸" else "▶"
         if (!first && prevStatus != null) {
             status.text = prevStatus
-        } else if (TtsEngine.isModelInstalled(modelDir()) && TtsEngine.isVoiceInstalled(voiceFile())) {
-            status.text = t("Model နဲ့ ကိုယ့်အသံ အဆင်သင့်ပါ ✅", "Model and your voice are ready ✅")
-        } else if (TtsEngine.isModelInstalled(modelDir())) {
-            status.text = t(
-                "Model အဆင်သင့်ပါ — ကိုယ့်အသံကို အသံသွင်းပြီး clone လုပ်ပါ",
-                "Model ready — record your voice to clone it"
-            )
+        } else if (TtsEngine.isInstalled(modelDir())) {
+            status.text = t("Model ရှိပြီးသားပါ ✅", "Model is ready ✅")
         } else {
-            status.text = t(
-                "Voice clone engine ကို အရင် download လုပ်ပါ",
-                "Download the voice clone engine first"
-            )
+            status.text = t("tts_onnx.zip ကို အရင်ရွေးပါ", "Choose tts_onnx.zip first")
         }
     }
 
     private fun modelDir() = File(filesDir, "model")
-
-    private fun voiceFile() = File(File(filesDir, "voice"), "ref_c.bin")
 
     private fun audioFile() = File(filesDir, "voice.wav")
 
@@ -861,230 +807,6 @@ Format:
         }
     }
 
-
-    // ---------- voice clone (download engine, record, clone, preview) ----------
-
-    private fun downloadModelPack() {
-        if (busy) return
-        if (recorder?.isRecording == true) {
-            status.text = t("အသံသွင်းနေတုန်းပါ — အရင် ရပ်ပါ", "Recording — stop it first")
-            return
-        }
-        runJob(t("Voice clone engine download လုပ်နေသည်...", "Downloading voice clone engine...")) {
-            engine?.close()
-            engine = null
-            var lastPercent = -1
-            ModelPack.downloadAndInstall(filesDir, modelDir()) { downloaded, total ->
-                val percent = if (total > 0) (downloaded * 100 / total).toInt() else -1
-                if (percent != lastPercent) {
-                    lastPercent = percent
-                    val mb = downloaded / 1024 / 1024
-                    runOnUiThread {
-                        status.text = if (percent >= 0) {
-                            t(
-                                "Voice clone engine download လုပ်နေသည်... $percent% ($mb MB)",
-                                "Downloading voice clone engine... $percent% ($mb MB)"
-                            )
-                        } else {
-                            t(
-                                "Voice clone engine download လုပ်နေသည်... $mb MB",
-                                "Downloading voice clone engine... $mb MB"
-                            )
-                        }
-                    }
-                }
-            }
-            if (TtsEngine.isVoiceInstalled(voiceFile())) {
-                t(
-                    "Engine download ပြီးပါပြီ ✅ ကိုယ့်အသံ profile လည်း ရှိပြီးသားပါ",
-                    "Engine downloaded ✅ Your voice profile is still there"
-                )
-            } else {
-                t(
-                    "Engine download ပြီးပါပြီ ✅ အခု ကိုယ့်အသံကို အသံသွင်းပြီး clone လုပ်ပါ",
-                    "Engine downloaded ✅ Now record your voice to clone it"
-                )
-            }
-        }
-    }
-
-    private fun toggleRecord() {
-        val rec = recorder
-        if (rec != null) {
-            val samples = rec.stop()
-            recorder = null
-            recordBtn?.text = t("အသံသွင်းမယ် (ကိုယ့်အသံ)", "Record my voice")
-            if (samples.isEmpty()) {
-                status.text = t("အသံ မရပါ — ပြန်သွင်းပါ", "No audio captured — try again")
-                return
-            }
-            cloneAndPreview { samples }
-            return
-        }
-        if (busy) {
-            status.text = t("အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ", "Busy, please wait")
-            return
-        }
-        if (!TtsEngine.isCloneEngineInstalled(modelDir())) {
-            status.text = t(
-                "Voice clone engine ကို အရင် download လုပ်ပါ",
-                "Download the voice clone engine first"
-            )
-            return
-        }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), recordPermCode)
-            return
-        }
-        startRecording()
-    }
-
-    private fun startRecording() {
-        stopPlayer()
-        val rec = VoiceRecorder { elapsed, levelDb ->
-            runOnUiThread {
-                val sec = elapsed.toInt()
-                recordBtn?.text = t("ရပ်မယ် ($sec စက္ကန့်)", "Stop ($sec s)")
-                status.text = t(
-                    "အသံသွင်းနေသည်... $sec စက္ကန့် (အသံအဆင့် ${levelDb.toInt()} dB)\n" +
-                        "၃၀–၄၅ စက္ကန့်လောက် ဖတ်ပြီးမှ ရပ်ပါ",
-                    "Recording... $sec s (level ${levelDb.toInt()} dB)\nRead for 30-45 s, then stop"
-                )
-            }
-        }
-        try {
-            rec.start()
-            recorder = rec
-            recordBtn?.text = t("ရပ်မယ် (0 စက္ကန့်)", "Stop (0 s)")
-            status.text = t(
-                "အသံသွင်းနေသည်... စာကို recap အသံမျိုးနဲ့ ဖတ်ပါ",
-                "Recording... read the script in your recap voice"
-            )
-        } catch (e: Throwable) {
-            recorder = null
-            status.text = t(
-                "အသံသွင်း မရပါ ❌ ${e.message}",
-                "Cannot record ❌ ${e.message}"
-            )
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == recordPermCode) {
-            if (grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            ) {
-                startRecording()
-            } else {
-                status.text = t(
-                    "မိုက်ခရိုဖုန်း permission လိုပါတယ် — Settings မှာ ခွင့်ပြုပေးပါ",
-                    "Microphone permission is needed — allow it in Settings"
-                )
-            }
-        }
-    }
-
-    private fun pickVoiceFile() {
-        if (!TtsEngine.isCloneEngineInstalled(modelDir())) {
-            status.text = t(
-                "Voice clone engine ကို အရင် download လုပ်ပါ",
-                "Download the voice clone engine first"
-            )
-            return
-        }
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "audio/*"
-        }
-        startActivityForResult(intent, voiceCode)
-    }
-
-    /** Clone from reference samples, then synthesize + play a preview. */
-    private fun cloneAndPreview(getSamples: () -> FloatArray) {
-        stopPlayer()
-        runJob(t("ကိုယ့်အသံ clone လုပ်နေသည်...", "Cloning your voice...")) {
-            engine?.close()
-            engine = null
-            val samples = getSamples()
-            val stats = VoiceClone.cloneFromSamples(samples, modelDir(), voiceFile()) { i, n ->
-                runOnUiThread {
-                    status.text = t(
-                        "ကိုယ့်အသံ clone လုပ်နေသည်... အပိုင်း $i/$n",
-                        "Cloning your voice... part $i/$n"
-                    )
-                }
-            }
-            val preview = synthesizePreview()
-            runOnUiThread { playFile(preview) }
-            t(
-                "ကိုယ့်အသံ clone ပြီးပါပြီ ✅ (စကားသံ ${"%.0f".format(stats.speechSeconds)} စက္ကန့်၊ " +
-                    "အပိုင်း ${stats.chunks} ခု) — စမ်းအသံကို နားထောင်ပါ။ " +
-                    "မတူသေးရင် ပိုရှည်ရှည် ပြန်သွင်းပါ",
-                "Voice cloned ✅ (${"%.0f".format(stats.speechSeconds)} s of speech, " +
-                    "${stats.chunks} parts) — listen to the preview. " +
-                    "Record a longer sample if it does not sound like you yet"
-            )
-        }
-    }
-
-    private fun previewVoice() {
-        if (!TtsEngine.isModelInstalled(modelDir())) {
-            status.text = t(
-                "Voice clone engine ကို အရင် download လုပ်ပါ",
-                "Download the voice clone engine first"
-            )
-            return
-        }
-        if (!TtsEngine.isVoiceInstalled(voiceFile())) {
-            status.text = t(
-                "ကိုယ့်အသံ profile မရှိသေးပါ — အသံသွင်းပြီး clone အရင်လုပ်ပါ",
-                "No voice profile yet — record and clone your voice first"
-            )
-            return
-        }
-        stopPlayer()
-        runJob(t("စမ်းအသံ ထုတ်နေသည်...", "Generating preview...")) {
-            val preview = synthesizePreview()
-            runOnUiThread { playFile(preview) }
-            t("စမ်းအသံ ဖွင့်နေပါတယ် ▶", "Playing preview ▶")
-        }
-    }
-
-    /** Must be called on the worker thread. Returns the preview wav file. */
-    private fun synthesizePreview(): File {
-        val preview = File(filesDir, "voice_preview.wav")
-        val e = TtsEngine(modelDir(), voiceFile())
-        try {
-            e.synthesize(
-                "မင်္ဂလာပါ။ ဒါက ကိုယ့်အသံနဲ့ ဖတ်ထားတဲ့ စမ်းသပ်အသံပါ။ " +
-                    "ဒီနေ့ ဇာတ်လမ်းအကျဉ်းလေးကို စတင်လိုက်ကြရအောင်။",
-                preview, 1.0
-            ) { _, _ -> }
-        } finally {
-            e.close()
-        }
-        return preview
-    }
-
-    private fun playFile(file: File) {
-        stopPlayer()
-        try {
-            player = MediaPlayer().apply {
-                setDataSource(file.absolutePath)
-                prepare()
-                setOnCompletionListener { stopPlayer() }
-                start()
-            }
-        } catch (e: Throwable) {
-            status.text = t("အသံ မဖွင့်နိုင်ပါ ❌ ${e.message}", "Cannot play audio ❌ ${e.message}")
-        }
-    }
-
     private fun pickModel() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -1213,18 +935,8 @@ Format:
             speakEnglish()
             return
         }
-        if (!TtsEngine.isModelInstalled(modelDir())) {
-            status.text = t(
-                "Voice clone engine ကို အရင် download လုပ်ပါ",
-                "Download the voice clone engine first"
-            )
-            return
-        }
-        if (!TtsEngine.isVoiceInstalled(voiceFile())) {
-            status.text = t(
-                "ကိုယ့်အသံ profile မရှိသေးပါ — အသံသွင်းပြီး clone အရင်လုပ်ပါ",
-                "No voice profile yet — record and clone your voice first"
-            )
+        if (!TtsEngine.isInstalled(modelDir())) {
+            status.text = t("tts_onnx.zip ကို အရင်ရွေးပါ", "Choose tts_onnx.zip first")
             return
         }
         stopPlayer()
@@ -1233,7 +945,7 @@ Format:
         val voice = voiceSpeed
         val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
         runJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
-            val e = engine ?: TtsEngine(modelDir(), voiceFile()).also { engine = it }
+            val e = engine ?: TtsEngine(modelDir()).also { engine = it }
             val began = System.currentTimeMillis()
             val progress = { i: Int, n: Int ->
                 runOnUiThread { status.text = t("အသံထုတ်နေသည်... $i/$n", "Generating voice... $i/$n") }
@@ -1462,7 +1174,10 @@ Format:
     }
 
     private fun addFont(uri: Uri) {
-        // No font-count limit: add as many fonts as storage allows.
+        if (fontNames.size >= 10) {
+            status.text = t("ဖောင့် ၁၀ ခု ပြည့်နေပါပြီ။ တစ်ခု အရင်ဖျက်ပါ", "10 fonts already added. Delete one first")
+            return
+        }
         var name = "font.ttf"
         contentResolver.query(uri, null, null, null, null)?.use { c ->
             if (c.moveToFirst()) {
@@ -2420,7 +2135,8 @@ Format:
 
     private var fuFadeOn = true
 
-    // Fairuse ပုံစံ: ရုပ်အရှင် ၃စက္ကန့် → ပုံသေ zoom ၄စက္ကန့် → slow motion ၃စက္ကန့် → ပုံသေ zoom ၄စက္ကန့်
+    // Fairuse: ရုပ်အရှင် → ပုံသေ ဖြည်းဖြည်း zoom → ပြန်ပြ → Flip ပုံသေ zoom → slow motion → ပုံသေ → fade out
+    // အဆင့် ၁: ပြကွက်တွေကို ဆက်ပေါင်း၊ အဆင့် ၂: logo/စာတန်း/fade ကို zoom မလိုက်အောင် နောက်မှ အပေါ်ကတင်
     private fun fairuseExport() {
         val uri = videoUri
         if (uri == null) {
@@ -2441,8 +2157,10 @@ Format:
         val used = prefs.getFloat("speed", 1f).toDouble()
         val ed = edit.copy()
         val outSz = ed.outSize(vidW, vidH)
-        val tmp = File(cacheDir, "fairuse_burn.mp4")
-        tmp.delete()
+        val tmp1 = File(cacheDir, "fairuse_pass1.mp4")
+        val tmp2 = File(cacheDir, "fairuse_pass2.mp4")
+        tmp1.delete()
+        tmp2.delete()
         File(filesDir, "fairuse.mp4").delete()
         val fade = fuFadeOn
         busy = true
@@ -2464,10 +2182,16 @@ Format:
                 try {
                     for (p in pieces) {
                         if (p.kind != 1) continue
-                        val key = Math.round(p.frameAt * 1000).toInt()
+                        val key = fuKey(p)
                         if (frames.containsKey(key)) continue
-                        val bmp = r.getFrameAtTime(key * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                        var bmp = r.getFrameAtTime(Math.round(p.frameAt * 1000) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
                             ?: throw IllegalStateException(t("ပုံသေ frame မယူနိုင်ပါ", "Couldn't grab a still frame"))
+                        if (p.flip) {
+                            val m = android.graphics.Matrix().apply { postScale(-1f, 1f) }
+                            val fl = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                            bmp.recycle()
+                            bmp = fl
+                        }
                         val f = File(cacheDir, "fu_$key.jpg")
                         java.io.FileOutputStream(f).use { o -> bmp.compress(Bitmap.CompressFormat.JPEG, 92, o) }
                         bmp.recycle()
@@ -2476,25 +2200,69 @@ Format:
                 } finally {
                     r.release()
                 }
-                runOnUiThread { startFairuse(uri, pieces, frames, ed, outSz, outSpans, tmp, fade) }
+                runOnUiThread { startFairusePass1(uri, pieces, frames, ed, outSz, outSpans, tmp1, tmp2, fade) }
             } catch (e: Throwable) {
-                runOnUiThread {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    busy = false
-                    status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌\n${e.javaClass.simpleName}: ${e.message}")
-                }
+                runOnUiThread { fairuseFail(e) }
             }
         }
     }
 
-    private fun startFairuse(
+    private fun fuKey(p: FuPiece): Int = Math.round(p.frameAt * 1000).toInt() * 2 + (if (p.flip) 1 else 0)
+
+    private fun fairuseFail(e: Throwable) {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        transformer = null
+        busy = false
+        status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌\n${e.javaClass.simpleName}: ${e.message}")
+    }
+
+    // Transformer တစ်ခါ run ပြီး ပြီးရင် onDone ကို ခေါ်၊ progress ကို label နဲ့ပြ
+    private fun runTransformer(label: String, startIt: (Transformer) -> Unit, onDone: () -> Unit) {
+        val tf = Transformer.Builder(this)
+            .setVideoMimeType(MimeTypes.VIDEO_H264)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    transformer = null
+                    onDone()
+                }
+
+                override fun onError(
+                    composition: Composition,
+                    exportResult: ExportResult,
+                    exportException: ExportException
+                ) {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    transformer = null
+                    busy = false
+                    status.text = t("မအောင်မြင်ပါ ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}", "Failed ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}")
+                }
+            })
+            .build()
+        transformer = tf
+        startIt(tf)
+        val holder = ProgressHolder()
+        val handler = Handler(Looper.getMainLooper())
+        val poll = object : Runnable {
+            override fun run() {
+                if (transformer !== tf) return
+                if (tf.getProgress(holder) != Transformer.PROGRESS_STATE_NOT_STARTED) {
+                    status.text = label + " ${holder.progress}%\n" + t("(ဖုန်း screen ကို ဖွင့်ထားပါ)", "(Keep the phone screen on)")
+                }
+                handler.postDelayed(this, 500)
+            }
+        }
+        handler.postDelayed(poll, 500)
+    }
+
+    private fun startFairusePass1(
         uri: Uri,
         pieces: List<FuPiece>,
         frames: Map<Int, File>,
         ed: EditState,
         outSz: IntArray,
         outSpans: List<Seg>,
-        tmp: File,
+        tmp1: File,
+        tmp2: File,
         fade: Boolean
     ) {
         try {
@@ -2507,10 +2275,9 @@ Format:
                 if (p.kind == 2) vfx.add(SpeedChangeEffect(0.5f))
                 if (ed.needsVideoEffect()) vfx.add(EditEffect(ed))
                 if (p.kind == 1) {
-                    vfx.add(ZoomIn(ms * 1000L, 1.2f))
-                    val key = Math.round(p.frameAt * 1000).toInt()
+                    vfx.add(ZoomIn(ms * 1000L, p.zoomTo))
                     items.add(
-                        EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(frames[key]!!)))
+                        EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(frames[fuKey(p)]!!)))
                             .setDurationUs(ms * 1000L)
                             .setFrameRate(30)
                             .setRemoveAudio(true)
@@ -2532,69 +2299,69 @@ Format:
                 acc += ms * 1000L
                 if (p.segEnd) ends.add(acc)
             }
-            val overlay = SubOverlay(outSpans, outSz[0], outSz[1], style.copy(), ed, 1.0)
-            val overlays = ArrayList<TextureOverlay>()
-            if (fade) overlays.add(FadeOverlay(ends, 400_000L, 250_000L))
-            overlays.add(overlay)
             val comp = Composition.Builder(listOf(EditedMediaItemSequence(items)))
                 .setEffects(
                     Effects(
                         emptyList<AudioProcessor>(),
                         listOf<androidx.media3.common.Effect>(
-                            Presentation.createForWidthAndHeight(outSz[0], outSz[1], Presentation.LAYOUT_SCALE_TO_FIT),
-                            OverlayEffect(ImmutableList.copyOf(overlays))
+                            Presentation.createForWidthAndHeight(outSz[0], outSz[1], Presentation.LAYOUT_SCALE_TO_FIT)
                         )
                     )
                 )
                 .build()
-            val tf = Transformer.Builder(this)
-                .setVideoMimeType(MimeTypes.VIDEO_H264)
-                .addListener(object : Transformer.Listener {
-                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        transformer = null
-                        busy = false
-                        runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
-                            val out = File(filesDir, "fairuse.mp4")
-                            out.delete()
-                            VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp), audioFile(), out, 1.0)
-                            tmp.delete()
-                            frames.values.forEach { it.delete() }
-                            finishExport(out, t("Fairuse ဗီဒီယို ပြီးပါပြီ ✅", "Fairuse video is done ✅"))
-                        }
-                    }
+            runTransformer(
+                t("Fairuse ပြကွက် ပေါင်းနေသည် (၁/၂)...", "Fairuse scenes (1/2)..."),
+                { it.start(comp, tmp1.absolutePath) }
+            ) {
+                frames.values.forEach { it.delete() }
+                startFairusePass2(tmp1, tmp2, outSz, outSpans, ed, ends, fade)
+            }
+        } catch (e: Throwable) {
+            fairuseFail(e)
+        }
+    }
 
-                    override fun onError(
-                        composition: Composition,
-                        exportResult: ExportResult,
-                        exportException: ExportException
-                    ) {
-                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        transformer = null
-                        busy = false
-                        status.text = t("မအောင်မြင်ပါ ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}", "Failed ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}")
-                    }
-                })
+    // အဆင့် ၂: ပြီးသား ဗီဒီယိုပေါ်မှာ logo/စာတန်း/border/watermark နဲ့ fade ကို တင် (zoom မလိုက်)
+    private fun startFairusePass2(
+        tmp1: File,
+        tmp2: File,
+        outSz: IntArray,
+        outSpans: List<Seg>,
+        ed: EditState,
+        ends: List<Long>,
+        fade: Boolean
+    ) {
+        try {
+            val overlay = SubOverlay(outSpans, outSz[0], outSz[1], style.copy(), ed, 1.0)
+            val overlays = ArrayList<TextureOverlay>()
+            if (fade) overlays.add(FadeOverlay(ends, 400_000L, 250_000L))
+            overlays.add(overlay)
+            val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(tmp1)))
+                .setRemoveAudio(true)
+                .setEffects(
+                    Effects(
+                        emptyList<AudioProcessor>(),
+                        listOf<androidx.media3.common.Effect>(OverlayEffect(ImmutableList.copyOf(overlays)))
+                    )
+                )
                 .build()
-            transformer = tf
-            tf.start(comp, tmp.absolutePath)
-            val holder = ProgressHolder()
-            val handler = Handler(Looper.getMainLooper())
-            val poll = object : Runnable {
-                override fun run() {
-                    if (transformer !== tf) return
-                    if (tf.getProgress(holder) != Transformer.PROGRESS_STATE_NOT_STARTED) {
-                        status.text = t("Fairuse ထုတ်နေသည်... ${holder.progress}%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)", "Fairuse rendering... ${holder.progress}%\n(Keep the phone screen on)")
-                    }
-                    handler.postDelayed(this, 500)
+            runTransformer(
+                t("Logo၊ စာတန်း ထည့်နေသည် (၂/၂)...", "Adding logo and subtitles (2/2)..."),
+                { it.start(item, tmp2.absolutePath) }
+            ) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                busy = false
+                runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
+                    val out = File(filesDir, "fairuse.mp4")
+                    out.delete()
+                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), audioFile(), out, 1.0)
+                    tmp1.delete()
+                    tmp2.delete()
+                    finishExport(out, t("Fairuse ဗီဒီယို ပြီးပါပြီ ✅", "Fairuse video is done ✅"))
                 }
             }
-            handler.postDelayed(poll, 500)
         } catch (e: Throwable) {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            transformer = null
-            busy = false
-            status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌\n${e.javaClass.simpleName}: ${e.message}")
+            fairuseFail(e)
         }
     }
 
@@ -2623,7 +2390,8 @@ Format:
         File(filesDir, "recap.mp4").delete()
         File(cacheDir, "burn.mp4").delete()
         File(filesDir, "fairuse.mp4").delete()
-        File(cacheDir, "fairuse_burn.mp4").delete()
+        File(cacheDir, "fairuse_pass1.mp4").delete()
+        File(cacheDir, "fairuse_pass2.mp4").delete()
         status.text = t("ဗီဒီယို ဖယ်ပြီးပါပြီ ✅ (ဖုန်းထဲက မူရင်းဖိုင်ကို မဖျက်ပါဘူး)", "Video removed ✅ (the original file on your phone is not deleted)")
     }
 
@@ -2672,13 +2440,9 @@ Format:
             runJob(t("Model ထည့်နေသည်...", "Installing model...")) {
                 engine?.close()
                 engine = null
-                contentResolver.openInputStream(uri)!!.use { TtsEngine.install(it, modelDir(), voiceFile()) }
+                contentResolver.openInputStream(uri)!!.use { TtsEngine.install(it, modelDir()) }
                 t("Model ထည့်ပြီးပါပြီ ✅", "Model installed ✅")
             }
-        }
-        if (requestCode == voiceCode && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            cloneAndPreview { VoiceClone.decodeAudioFile(this, uri) }
         }
         if (requestCode == srtImportCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
@@ -2791,8 +2555,6 @@ Format:
     }
 
     override fun onDestroy() {
-        try { recorder?.stop() } catch (e: Throwable) { }
-        recorder = null
         player?.release()
         worker.execute { engine?.close() }
         frameWorker.execute { retriever?.release() }
