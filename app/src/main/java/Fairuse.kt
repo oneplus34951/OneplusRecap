@@ -32,8 +32,20 @@ object FairusePlan {
      * Scene 1: ရုပ်အရှင် → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom in → fade
      * Scene 2: နောက်ပြကွက် slow motion → နောက်ဆုံးပုံ → fade
      * Scene 3: နောက်ပြကွက် (Flip) → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom in → fade
+     *
+     * Narration နဲ့ scene ကိုက်အောင်: ပြကွက်အသစ်တိုင်းရဲ့ မူရင်းစချိန်ကို
+     * "အရင်ပြကွက် ဆုံးတဲ့နေရာ" က မယူဘဲ narration အဲဒီအချိန်မှာ ရောက်နေတဲ့
+     * မူရင်းအချိန် (anchor) က ယူတယ်။ ပုံသေ/slow motion ကြောင့် source က
+     * နောက်ကျသွားတာကို ပြကွက်အသစ်စတိုင်း ပြန်ညှိပေးလို့ "သစ်ခုတ်နေတယ်"
+     * လို့ ဖတ်နေချိန်မှာ သစ်ခုတ်တဲ့ scene ကိုပဲ ပြတယ်။
+     * outStarts/outEnds = voice timeline ပေါ်က segment အချိန်၊
+     * srcStarts/srcEnds = မူရင်းဗီဒီယိုထဲက အဲဒီ segment ရဲ့ အချိန်။
      */
-    fun build(outStarts: List<Double>, srcStarts: List<Double>, totalOut: Double, videoDur: Double): List<FuPiece> {
+    fun build(
+        outStarts: List<Double>, outEnds: List<Double>,
+        srcStarts: List<Double>, srcEnds: List<Double>,
+        totalOut: Double, videoDur: Double
+    ): List<FuPiece> {
         val pieces = ArrayList<FuPiece>()
         val n = outStarts.size
         for (i in 0 until n) {
@@ -41,7 +53,16 @@ object FairusePlan {
             val b = if (i == n - 1) totalOut else outStarts[i + 1]
             var rem = b - a
             if (rem < 0.05) continue
-            var cursor = srcStarts[i].coerceIn(0.0, maxOf(0.0, videoDur - 0.5))
+            val outDurSeg = maxOf(outEnds[i] - outStarts[i], 0.01)
+            val srcDurSeg = srcEnds[i] - srcStarts[i]
+            val rate = if (srcDurSeg > 0.01) srcDurSeg / outDurSeg else 1.0
+            // narration လက်ရှိရောက်နေတဲ့ မူရင်းအချိန်
+            fun anchor(): Double {
+                val curOut = b - rem
+                val elapsed = maxOf(curOut - outStarts[i], 0.0)
+                return (srcStarts[i] + elapsed * rate)
+                    .coerceIn(0.0, maxOf(0.0, videoDur - 0.5))
+            }
             val first = pieces.size
             fun take(want: Double): Double {
                 var d = minOf(want, rem)
@@ -59,7 +80,7 @@ object FairusePlan {
             while (rem > 0.02) {
                 // ---- Scene 1 ----
                 var d = minOf(take(LIVE), videoDur)
-                val aS = place(cursor, d)
+                val aS = place(anchor(), d)
                 val aE = aS + d
                 pieces.add(FuPiece(0, aS, d, d, 0.0, false, 1f, false))
                 rem -= d
@@ -69,12 +90,11 @@ object FairusePlan {
                     rem -= f
                 }
                 endScene()
-                cursor = aE
                 if (rem <= 0.02) break
                 // ---- Scene 2 (slow motion) ----
                 val s = take(SLOW_OUT)
                 val sd = minOf(s / 2.0, videoDur)
-                val bS = place(cursor, sd)
+                val bS = place(anchor(), sd)
                 val bE = bS + sd
                 pieces.add(FuPiece(2, bS, sd, sd * 2.0, 0.0, false, 1f, false))
                 rem -= sd * 2.0
@@ -84,11 +104,10 @@ object FairusePlan {
                     rem -= f
                 }
                 endScene()
-                cursor = bE
                 if (rem <= 0.02) break
                 // ---- Scene 3 (Flip) ----
                 val c = minOf(take(LIVE), videoDur)
-                val cS = place(cursor, c)
+                val cS = place(anchor(), c)
                 val cE = cS + c
                 pieces.add(FuPiece(0, cS, c, c, 0.0, true, 1f, false))
                 rem -= c
@@ -98,7 +117,6 @@ object FairusePlan {
                     rem -= f
                 }
                 endScene()
-                cursor = cE
             }
         }
         return pieces

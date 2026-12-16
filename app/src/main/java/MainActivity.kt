@@ -213,8 +213,10 @@ $langLine Use the speech as the main source. Use on-screen text only when nothin
 $styleLine
 
 Rules:
-- Split the narration into segments that follow the scenes of the video.
-- Each segment is 5 to 12 seconds long.
+- Split the narration into segments that follow the scenes of the video. Start a new segment every time the action, emotion, person or location on screen changes, so the narration always matches what is visible.
+- Each segment is 4 to 9 seconds long.
+- "start" is the exact moment in the video when the action or emotion described in the text begins, and "end" is when it ends. For example, if the text says she gets angry, "start" must be the moment her anger becomes visible, not earlier or later.
+- The text of a segment must describe only what is happening on screen during that segment (the visible action and emotion), not events before or after it. Do not mention anything that is not visible yet.
 - "start" and "end" are numbers in seconds (for example 12.5). Segments must not overlap and must follow in order.
 - $lenLine
 - The "text" of every segment must be in $outLang only.
@@ -604,8 +606,8 @@ Format:
         layout.addView(label("━━ Fairuse ━━"))
         layout.addView(TextView(this).apply {
             text = t(
-                "Scene 1: ရုပ်အရှင် ၃.၅s → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၄s → fade။ Scene 2: နောက်ပြကွက် slow motion ၃s → နောက်ဆုံးပုံ ၃s → fade။ Scene 3: နောက်ပြကွက် Flip → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၃s → fade။ Logo၊ စာတန်း၊ border က zoom မလိုက်ဘဲ နေရာမှာ ကျန်ပါတယ်",
-                "Scene 1: live 3.5s → last frame slow zoom 4s → fade. Scene 2: next scene slow motion 3s → last frame 3s → fade. Scene 3: next scene flipped → last frame slow zoom 3s → fade. Logo, subtitles and border stay in place"
+                "Scene 1: ရုပ်အရှင် ၃.၅s → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၄s → fade။ Scene 2: နောက်ပြကွက် slow motion ၃s → နောက်ဆုံးပုံ ၃s → fade။ Scene 3: နောက်ပြကွက် Flip → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၃s → fade။ Narration နဲ့ scene ကိုက်အောင် ပြကွက်တိုင်းကို အဲဒီအချိန် scene က စပြပါတယ်။ Logo၊ စာတန်း၊ border က zoom မလိုက်ဘဲ နေရာမှာ ကျန်ပါတယ်",
+                "Scene 1: live 3.5s → last frame slow zoom 4s → fade. Scene 2: next scene slow motion 3s → last frame 3s → fade. Scene 3: next scene flipped → last frame slow zoom 3s → fade. Each scene starts at the moment the narration describes, so voice and picture match. Logo, subtitles and border stay in place"
             )
             textSize = 13f
         })
@@ -1151,6 +1153,24 @@ Format:
         }
     }
 
+// voice span တွေနဲ့အတူ မူရင်းဗီဒီယိုထဲက segment အချိန် (os/oe) ကိုပါ သိမ်းတယ်။
+    // Fairuse က narration နဲ့ scene ကိုက်အောင် အဲဒီအချိန်ကို သုံးတယ်။
+    // segs က speed နဲ့ စားထားပြီးသားမို့ မူရင်းအချိန်ရဖို့ speed နဲ့ ပြန်မြှောက်တယ်။
+    private fun writeSpans(spans: List<Seg>, segs: List<Seg>, speed: Double) {
+        val js = JSONArray()
+        var j = 0
+        for (sp in spans) {
+            while (j < segs.size && segs[j].text != sp.text) j++
+            val o = JSONObject().put("s", sp.start).put("e", sp.end).put("t", sp.text)
+            if (j < segs.size) {
+                o.put("os", segs[j].start * speed).put("oe", segs[j].end * speed)
+                j++
+            }
+            js.put(o)
+        }
+        File(filesDir, "recap_spans.json").writeText(js.toString())
+    }
+
     private fun speakLabel() = if (narr == 0) t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
     else t(langNames[langIdx()] + " နဲ့ ဖတ်မယ်", "Read in " + langNames[langIdx()])
 
@@ -1190,9 +1210,7 @@ Format:
                 if (segs != null) {
                     val spans = e.synthesizeTimeline(segs, audioFile(), rate, progress)
                     File(filesDir, "recap.srt").writeText(toSrt(spans))
-                    val js = JSONArray()
-                    spans.forEach { js.put(JSONObject().put("s", it.start).put("e", it.end).put("t", it.text)) }
-                    File(filesDir, "recap_spans.json").writeText(js.toString())
+                    writeSpans(spans, segs, now)
                     srcSpans = null
                     getSharedPreferences("recap", 0).edit().putFloat("speed", now.toFloat()).apply()
                 } else {
@@ -1241,9 +1259,7 @@ Format:
             if (segs != null) {
                 val spans = e.synthesizeTimeline(segs, audioFile(), voice, progress)
                 File(filesDir, "recap.srt").writeText(toSrt(spans))
-                val js = JSONArray()
-                spans.forEach { js.put(JSONObject().put("s", it.start).put("e", it.end).put("t", it.text)) }
-                File(filesDir, "recap_spans.json").writeText(js.toString())
+                writeSpans(spans, segs, now)
                 srcSpans = null
                 getSharedPreferences("recap", 0).edit().putFloat("speed", now.toFloat()).apply()
             } else {
@@ -2418,9 +2434,43 @@ Format:
         }
     }
 
+// segment တစ်ခုချင်းရဲ့ မူရင်းဗီဒီယိုအချိန် (start, end) စာရင်းများ။
+    // အသံထုတ်တုန်းက သိမ်းထားတဲ့ os/oe ကို အရင်သုံးတယ်၊ မရှိရင် လက်ရှိ
+    // JSON input ထဲက segment တွေနဲ့ တိုက်စစ်ပြီး သုံးတယ်၊ အဲဒါမှ မရရင်
+    // voice အချိန်ကို speed နဲ့ မြှောက်ပြီး ခန့်မှန်းတယ်။
+    private fun loadSrcTimes(outSpans: List<Seg>, used: Double): Pair<List<Double>, List<Double>> {
+        try {
+            val f = File(filesDir, "recap_spans.json")
+            if (f.exists()) {
+                val arr = JSONArray(f.readText())
+                if (arr.length() == outSpans.size) {
+                    val starts = ArrayList<Double>()
+                    val ends = ArrayList<Double>()
+                    var ok = true
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        if (!o.has("os") || !o.has("oe")) { ok = false; break }
+                        starts.add(o.getDouble("os"))
+                        ends.add(o.getDouble("oe"))
+                    }
+                    if (ok) return Pair(starts, ends)
+                }
+            }
+        } catch (e: Exception) { }
+        val segs = segments()
+        if (segs != null && segs.size == outSpans.size &&
+            segs.indices.all { segs[it].text == outSpans[it].text }) {
+            return Pair(segs.map { it.start }, segs.map { it.end })
+        }
+        return Pair(
+            outSpans.map { it.start * used },
+            outSpans.map { it.end * used }
+        )
+    }
+
     private var fuFadeOn = true
 
-    // Fairuse: ရုပ်အရှင် → ပုံသေ ဖြည်းဖြည်း zoom → ပြန်ပြ → Flip ပုံသေ zoom → slow motion → ပုံသေ → fade out
+    // Fairuse: Scene1 ရုပ်အရှင်→ပုံသေ zoom၊ Scene2 slow motion→ပုံသေ၊ Scene3 Flip ရုပ်အရှင်→ပုံသေ zoom (scene တိုင်း fade)
     // အဆင့် ၁: ပြကွက်တွေကို ဆက်ပေါင်း၊ အဆင့် ၂: logo/စာတန်း/fade ကို zoom မလိုက်အောင် နောက်မှ အပေါ်ကတင်
     private fun fairuseExport() {
         val uri = videoUri
@@ -2455,9 +2505,12 @@ Format:
             val frames = HashMap<Int, File>()
             try {
                 val wavSec = maxOf((audioFile().length() - 44) / 88200.0, outSpans.last().end)
+                val (srcStarts, srcEnds) = loadSrcTimes(outSpans, used)
                 val pieces = FairusePlan.build(
                     outSpans.map { it.start },
-                    outSpans.map { it.start * used },
+                    outSpans.map { it.end },
+                    srcStarts,
+                    srcEnds,
                     wavSec,
                     durMs / 1000.0
                 )
