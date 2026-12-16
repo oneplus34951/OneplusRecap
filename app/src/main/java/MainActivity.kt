@@ -1,6 +1,8 @@
 package com.me.recap
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.content.ContentValues
 import android.app.AlertDialog
 import android.content.Intent
@@ -89,6 +91,10 @@ class MainActivity : Activity() {
     private val fontCode = 1006
     private val logoCode = 1007
     private val themeCode = 1009
+    private val voiceCode = 1010
+    private val recordPermCode = 1011
+    private var recorder: VoiceRecorder? = null
+    private var recordBtn: Button? = null
     private lateinit var bgImage: ImageView
     private lateinit var dimView: View
     private var themeBitmap: Bitmap? = null
@@ -172,6 +178,7 @@ class MainActivity : Activity() {
         isEn = prefs.getString("lang", "my") == "en"
         EditState.en = isEn
         loadStyle()
+        TtsEngine.migrateLegacyVoice(modelDir(), voiceFile())
         buildUi(true)
     }
 
@@ -382,6 +389,38 @@ Format:
             text = t("Model zip ရွေးမယ်", "Choose model zip")
             setOnClickListener { pickModel() }
         }
+        val downloadBtn = Button(this).apply {
+            text = t("Voice clone engine download လုပ်မယ်", "Download voice clone engine")
+            setOnClickListener { downloadModelPack() }
+        }
+        val cloneScript = TextView(this).apply {
+            text = t(
+                "ကိုယ့်အသံ clone လုပ်ရန် — တိတ်ဆိတ်တဲ့နေရာမှာ ဖုန်းကို ပါးစပ်နဲ့ တစ်ပေလောက်အကွာထားပြီး အောက်ကစာကို recap ဖတ်တဲ့အသံမျိုးနဲ့ ၃၀–၄၅ စက္ကန့်လောက် ဖတ်သွင်းပါ:\n" +
+                    "မင်္ဂလာပါ။ ဒီနေ့တော့ စိတ်ဝင်စားဖို့ကောင်းတဲ့ ဇာတ်လမ်းလေးတစ်ခုကို အကျဉ်းချုပ် ပြောပြပေးသွားမှာပါ။ " +
+                    "ဇာတ်လမ်းရဲ့ အစပိုင်းမှာတော့ အဓိကဇာတ်ကောင်ဟာ သာမန်ဘဝလေးကို ဖြတ်သန်းနေခဲ့ပါတယ်။ " +
+                    "ဒါပေမဲ့ တစ်နေ့မှာတော့ မမျှော်လင့်ထားတဲ့ အဖြစ်အပျက်တစ်ခု ဖြစ်လာခဲ့ပြီး သူ့ဘဝ တစ်ခုလုံး ပြောင်းလဲသွားခဲ့ပါတယ်။ " +
+                    "အခက်အခဲတွေ အများကြီးနဲ့ ရင်ဆိုင်ရပေမဲ့ သူဟာ လက်မလျှော့ဘဲ ကြိုးစားခဲ့ပါတယ်။ " +
+                    "နောက်ဆုံးမှာတော့ ဘာတွေ ဆက်ဖြစ်လာမလဲဆိုတာ အတူတူ ကြည့်လိုက်ကြရအောင်။",
+                "To clone your voice: in a quiet place, hold the phone about a foot from your mouth " +
+                    "and read the Burmese script in the app (switch to Myanmar) in your recap voice for 30-45 seconds. " +
+                    "Or pick a clean recording of your voice with the button below."
+            )
+            textSize = 14f
+        }
+        val recBtn = Button(this).apply {
+            text = if (recorder != null) t("ရပ်မယ်", "Stop")
+            else t("အသံသွင်းမယ် (ကိုယ့်အသံ)", "Record my voice")
+            setOnClickListener { toggleRecord() }
+        }
+        recordBtn = recBtn
+        val pickVoiceBtn = Button(this).apply {
+            text = t("အသံဖိုင် ရွေးမယ်", "Pick voice audio file")
+            setOnClickListener { pickVoiceFile() }
+        }
+        val previewVoiceBtn = Button(this).apply {
+            text = t("ကိုယ့်အသံ စမ်းနားထောင်မယ်", "Preview my cloned voice")
+            setOnClickListener { previewVoice() }
+        }
         val speedLabel = TextView(this).apply {
             text = t(t("မြန်နှုန်း ${Math.round(speed * 10) / 10.0}x", "Speed ${Math.round(speed * 10) / 10.0}x"), "Speed ${Math.round(speed * 10) / 10.0}x")
             textSize = 16f
@@ -543,7 +582,12 @@ Format:
         })
         layout.addView(input)
         layout.addView(rowOf(parseBtn, clearJsonBtn))
+        layout.addView(label(t("ကိုယ့်အသံ Clone (Colab မလိုပါ)", "Clone my voice (no Colab)")))
+        layout.addView(downloadBtn)
         layout.addView(modelBtn)
+        layout.addView(cloneScript)
+        layout.addView(rowOf(recBtn, pickVoiceBtn))
+        layout.addView(previewVoiceBtn)
         layout.addView(speedLabel)
         layout.addView(speedBar)
         layout.addView(voiceLabel)
@@ -649,14 +693,24 @@ Format:
         playBtn.text = if (playing) "⏸" else "▶"
         if (!first && prevStatus != null) {
             status.text = prevStatus
-        } else if (TtsEngine.isInstalled(modelDir())) {
-            status.text = t("Model ရှိပြီးသားပါ ✅", "Model is ready ✅")
+        } else if (TtsEngine.isModelInstalled(modelDir()) && TtsEngine.isVoiceInstalled(voiceFile())) {
+            status.text = t("Model နဲ့ ကိုယ့်အသံ အဆင်သင့်ပါ ✅", "Model and your voice are ready ✅")
+        } else if (TtsEngine.isModelInstalled(modelDir())) {
+            status.text = t(
+                "Model အဆင်သင့်ပါ — ကိုယ့်အသံကို အသံသွင်းပြီး clone လုပ်ပါ",
+                "Model ready — record your voice to clone it"
+            )
         } else {
-            status.text = t("tts_onnx.zip ကို အရင်ရွေးပါ", "Choose tts_onnx.zip first")
+            status.text = t(
+                "Voice clone engine ကို အရင် download လုပ်ပါ",
+                "Download the voice clone engine first"
+            )
         }
     }
 
     private fun modelDir() = File(filesDir, "model")
+
+    private fun voiceFile() = File(File(filesDir, "voice"), "ref_c.bin")
 
     private fun audioFile() = File(filesDir, "voice.wav")
 
@@ -807,6 +861,230 @@ Format:
         }
     }
 
+
+    // ---------- voice clone (download engine, record, clone, preview) ----------
+
+    private fun downloadModelPack() {
+        if (busy) return
+        if (recorder?.isRecording == true) {
+            status.text = t("အသံသွင်းနေတုန်းပါ — အရင် ရပ်ပါ", "Recording — stop it first")
+            return
+        }
+        runJob(t("Voice clone engine download လုပ်နေသည်...", "Downloading voice clone engine...")) {
+            engine?.close()
+            engine = null
+            var lastPercent = -1
+            ModelPack.downloadAndInstall(filesDir, modelDir()) { downloaded, total ->
+                val percent = if (total > 0) (downloaded * 100 / total).toInt() else -1
+                if (percent != lastPercent) {
+                    lastPercent = percent
+                    val mb = downloaded / 1024 / 1024
+                    runOnUiThread {
+                        status.text = if (percent >= 0) {
+                            t(
+                                "Voice clone engine download လုပ်နေသည်... $percent% ($mb MB)",
+                                "Downloading voice clone engine... $percent% ($mb MB)"
+                            )
+                        } else {
+                            t(
+                                "Voice clone engine download လုပ်နေသည်... $mb MB",
+                                "Downloading voice clone engine... $mb MB"
+                            )
+                        }
+                    }
+                }
+            }
+            if (TtsEngine.isVoiceInstalled(voiceFile())) {
+                t(
+                    "Engine download ပြီးပါပြီ ✅ ကိုယ့်အသံ profile လည်း ရှိပြီးသားပါ",
+                    "Engine downloaded ✅ Your voice profile is still there"
+                )
+            } else {
+                t(
+                    "Engine download ပြီးပါပြီ ✅ အခု ကိုယ့်အသံကို အသံသွင်းပြီး clone လုပ်ပါ",
+                    "Engine downloaded ✅ Now record your voice to clone it"
+                )
+            }
+        }
+    }
+
+    private fun toggleRecord() {
+        val rec = recorder
+        if (rec != null) {
+            val samples = rec.stop()
+            recorder = null
+            recordBtn?.text = t("အသံသွင်းမယ် (ကိုယ့်အသံ)", "Record my voice")
+            if (samples.isEmpty()) {
+                status.text = t("အသံ မရပါ — ပြန်သွင်းပါ", "No audio captured — try again")
+                return
+            }
+            cloneAndPreview { samples }
+            return
+        }
+        if (busy) {
+            status.text = t("အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ", "Busy, please wait")
+            return
+        }
+        if (!TtsEngine.isCloneEngineInstalled(modelDir())) {
+            status.text = t(
+                "Voice clone engine ကို အရင် download လုပ်ပါ",
+                "Download the voice clone engine first"
+            )
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), recordPermCode)
+            return
+        }
+        startRecording()
+    }
+
+    private fun startRecording() {
+        stopPlayer()
+        val rec = VoiceRecorder { elapsed, levelDb ->
+            runOnUiThread {
+                val sec = elapsed.toInt()
+                recordBtn?.text = t("ရပ်မယ် ($sec စက္ကန့်)", "Stop ($sec s)")
+                status.text = t(
+                    "အသံသွင်းနေသည်... $sec စက္ကန့် (အသံအဆင့် ${levelDb.toInt()} dB)\n" +
+                        "၃၀–၄၅ စက္ကန့်လောက် ဖတ်ပြီးမှ ရပ်ပါ",
+                    "Recording... $sec s (level ${levelDb.toInt()} dB)\nRead for 30-45 s, then stop"
+                )
+            }
+        }
+        try {
+            rec.start()
+            recorder = rec
+            recordBtn?.text = t("ရပ်မယ် (0 စက္ကန့်)", "Stop (0 s)")
+            status.text = t(
+                "အသံသွင်းနေသည်... စာကို recap အသံမျိုးနဲ့ ဖတ်ပါ",
+                "Recording... read the script in your recap voice"
+            )
+        } catch (e: Throwable) {
+            recorder = null
+            status.text = t(
+                "အသံသွင်း မရပါ ❌ ${e.message}",
+                "Cannot record ❌ ${e.message}"
+            )
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == recordPermCode) {
+            if (grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            ) {
+                startRecording()
+            } else {
+                status.text = t(
+                    "မိုက်ခရိုဖုန်း permission လိုပါတယ် — Settings မှာ ခွင့်ပြုပေးပါ",
+                    "Microphone permission is needed — allow it in Settings"
+                )
+            }
+        }
+    }
+
+    private fun pickVoiceFile() {
+        if (!TtsEngine.isCloneEngineInstalled(modelDir())) {
+            status.text = t(
+                "Voice clone engine ကို အရင် download လုပ်ပါ",
+                "Download the voice clone engine first"
+            )
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+        }
+        startActivityForResult(intent, voiceCode)
+    }
+
+    /** Clone from reference samples, then synthesize + play a preview. */
+    private fun cloneAndPreview(getSamples: () -> FloatArray) {
+        stopPlayer()
+        runJob(t("ကိုယ့်အသံ clone လုပ်နေသည်...", "Cloning your voice...")) {
+            engine?.close()
+            engine = null
+            val samples = getSamples()
+            val stats = VoiceClone.cloneFromSamples(samples, modelDir(), voiceFile()) { i, n ->
+                runOnUiThread {
+                    status.text = t(
+                        "ကိုယ့်အသံ clone လုပ်နေသည်... အပိုင်း $i/$n",
+                        "Cloning your voice... part $i/$n"
+                    )
+                }
+            }
+            val preview = synthesizePreview()
+            runOnUiThread { playFile(preview) }
+            t(
+                "ကိုယ့်အသံ clone ပြီးပါပြီ ✅ (စကားသံ ${"%.0f".format(stats.speechSeconds)} စက္ကန့်၊ " +
+                    "အပိုင်း ${stats.chunks} ခု) — စမ်းအသံကို နားထောင်ပါ။ " +
+                    "မတူသေးရင် ပိုရှည်ရှည် ပြန်သွင်းပါ",
+                "Voice cloned ✅ (${"%.0f".format(stats.speechSeconds)} s of speech, " +
+                    "${stats.chunks} parts) — listen to the preview. " +
+                    "Record a longer sample if it does not sound like you yet"
+            )
+        }
+    }
+
+    private fun previewVoice() {
+        if (!TtsEngine.isModelInstalled(modelDir())) {
+            status.text = t(
+                "Voice clone engine ကို အရင် download လုပ်ပါ",
+                "Download the voice clone engine first"
+            )
+            return
+        }
+        if (!TtsEngine.isVoiceInstalled(voiceFile())) {
+            status.text = t(
+                "ကိုယ့်အသံ profile မရှိသေးပါ — အသံသွင်းပြီး clone အရင်လုပ်ပါ",
+                "No voice profile yet — record and clone your voice first"
+            )
+            return
+        }
+        stopPlayer()
+        runJob(t("စမ်းအသံ ထုတ်နေသည်...", "Generating preview...")) {
+            val preview = synthesizePreview()
+            runOnUiThread { playFile(preview) }
+            t("စမ်းအသံ ဖွင့်နေပါတယ် ▶", "Playing preview ▶")
+        }
+    }
+
+    /** Must be called on the worker thread. Returns the preview wav file. */
+    private fun synthesizePreview(): File {
+        val preview = File(filesDir, "voice_preview.wav")
+        val e = TtsEngine(modelDir(), voiceFile())
+        try {
+            e.synthesize(
+                "မင်္ဂလာပါ။ ဒါက ကိုယ့်အသံနဲ့ ဖတ်ထားတဲ့ စမ်းသပ်အသံပါ။ " +
+                    "ဒီနေ့ ဇာတ်လမ်းအကျဉ်းလေးကို စတင်လိုက်ကြရအောင်။",
+                preview, 1.0
+            ) { _, _ -> }
+        } finally {
+            e.close()
+        }
+        return preview
+    }
+
+    private fun playFile(file: File) {
+        stopPlayer()
+        try {
+            player = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                prepare()
+                setOnCompletionListener { stopPlayer() }
+                start()
+            }
+        } catch (e: Throwable) {
+            status.text = t("အသံ မဖွင့်နိုင်ပါ ❌ ${e.message}", "Cannot play audio ❌ ${e.message}")
+        }
+    }
+
     private fun pickModel() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -935,8 +1213,18 @@ Format:
             speakEnglish()
             return
         }
-        if (!TtsEngine.isInstalled(modelDir())) {
-            status.text = t("tts_onnx.zip ကို အရင်ရွေးပါ", "Choose tts_onnx.zip first")
+        if (!TtsEngine.isModelInstalled(modelDir())) {
+            status.text = t(
+                "Voice clone engine ကို အရင် download လုပ်ပါ",
+                "Download the voice clone engine first"
+            )
+            return
+        }
+        if (!TtsEngine.isVoiceInstalled(voiceFile())) {
+            status.text = t(
+                "ကိုယ့်အသံ profile မရှိသေးပါ — အသံသွင်းပြီး clone အရင်လုပ်ပါ",
+                "No voice profile yet — record and clone your voice first"
+            )
             return
         }
         stopPlayer()
@@ -945,7 +1233,7 @@ Format:
         val voice = voiceSpeed
         val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
         runJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
-            val e = engine ?: TtsEngine(modelDir()).also { engine = it }
+            val e = engine ?: TtsEngine(modelDir(), voiceFile()).also { engine = it }
             val began = System.currentTimeMillis()
             val progress = { i: Int, n: Int ->
                 runOnUiThread { status.text = t("အသံထုတ်နေသည်... $i/$n", "Generating voice... $i/$n") }
@@ -1174,10 +1462,7 @@ Format:
     }
 
     private fun addFont(uri: Uri) {
-        if (fontNames.size >= 10) {
-            status.text = t("ဖောင့် ၁၀ ခု ပြည့်နေပါပြီ။ တစ်ခု အရင်ဖျက်ပါ", "10 fonts already added. Delete one first")
-            return
-        }
+        // No font-count limit: add as many fonts as storage allows.
         var name = "font.ttf"
         contentResolver.query(uri, null, null, null, null)?.use { c ->
             if (c.moveToFirst()) {
@@ -2440,9 +2725,13 @@ Format:
             runJob(t("Model ထည့်နေသည်...", "Installing model...")) {
                 engine?.close()
                 engine = null
-                contentResolver.openInputStream(uri)!!.use { TtsEngine.install(it, modelDir()) }
+                contentResolver.openInputStream(uri)!!.use { TtsEngine.install(it, modelDir(), voiceFile()) }
                 t("Model ထည့်ပြီးပါပြီ ✅", "Model installed ✅")
             }
+        }
+        if (requestCode == voiceCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            cloneAndPreview { VoiceClone.decodeAudioFile(this, uri) }
         }
         if (requestCode == srtImportCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
@@ -2555,6 +2844,8 @@ Format:
     }
 
     override fun onDestroy() {
+        try { recorder?.stop() } catch (e: Throwable) { }
+        recorder = null
         player?.release()
         worker.execute { engine?.close() }
         frameWorker.execute { retriever?.release() }
