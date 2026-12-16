@@ -14,24 +14,24 @@ class FuPiece(
     val srcDur: Double,     // မူရင်းထဲက ယူမယ့် ကြာချိန် (kind 0,2)
     val outDur: Double,     // ထွက်လာမယ့် ဗီဒီယိုထဲ ကြာချိန်
     val frameAt: Double,    // ပုံသေ ယူမယ့်အချိန် (kind 1)
-    val flip: Boolean,      // ပုံသေကို ဘယ်ညာ ပြောင်းပြန် (Flip) လုပ်မလား
+    val inv: Boolean,       // Flip setting ကို ပြောင်းပြန်လုပ်မလား (scene 3)
     val zoomTo: Float,      // ပုံသေ zoom in အဆုံးအချိုး (1.0 = မချဲ့)
     val segEnd: Boolean     // ဒီပြကွက်ပြီးရင် fade out လုပ်မလား
 )
 
 object FairusePlan {
-    const val LIVE = 3.0
-    const val FREEZE_A = 4.0     // ရုပ်အရှင်ပြီး ပုံသေ zoom in
-    const val FREEZE_FLIP = 4.0  // Flip လုပ်ပြီး zoom in
-    const val SLOW = 4.0         // နောက်ပြကွက် slow motion (ထွက်ချိန်)
-    const val FREEZE_END = 3.0   // နောက်ဆုံး ပုံသေ
+    const val LIVE = 3.5          // ရုပ်အရှင် ၃-၄ စက္ကန့်
+    const val FREEZE_1 = 4.0      // scene 1: နောက်ဆုံးပုံ zoom in
+    const val SLOW_OUT = 3.0      // scene 2: slow motion (ထွက်ချိန်)၊ မူရင်းက ထက်ဝက်
+    const val FREEZE_2 = 3.0      // scene 2: နောက်ဆုံးပုံ (မချဲ့)
+    const val FREEZE_3 = 3.0      // scene 3: Flip ပြီး နောက်ဆုံးပုံ zoom in
     const val ZOOM = 1.35f
     const val MIN_PIECE = 0.4
 
     /**
-     * တစ်ပတ် = ရုပ်အရှင်A(3s) → A ရဲ့ နောက်ဆုံးပုံ ဖြည်းဖြည်းzoom(4s) → A ပြန်ပြ(3s)
-     *         → A ရဲ့ နောက်ဆုံးပုံ Flip+ဖြည်းဖြည်းzoom(4s) → နောက်ပြကွက်B slow motion(4s)
-     *         → B ရဲ့ နောက်ဆုံးပုံ(3s) → fade out
+     * Scene 1: ရုပ်အရှင် → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom in → fade
+     * Scene 2: နောက်ပြကွက် slow motion → နောက်ဆုံးပုံ → fade
+     * Scene 3: နောက်ပြကွက် (Flip) → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom in → fade
      */
     fun build(outStarts: List<Double>, srcStarts: List<Double>, totalOut: Double, videoDur: Double): List<FuPiece> {
         val pieces = ArrayList<FuPiece>()
@@ -48,58 +48,57 @@ object FairusePlan {
                 if (rem - d < MIN_PIECE) d = rem
                 return d
             }
-            while (rem > 0.02) {
-                // A: ရုပ်အရှင်
-                var d = take(LIVE)
-                d = minOf(d, videoDur)
-                if (cursor + d > videoDur) cursor = maxOf(0.0, videoDur - d)
-                val aStart = cursor
-                val aEnd = cursor + d
-                val aFrame = maxOf(aStart, aEnd - 0.05)
-                pieces.add(FuPiece(0, aStart, d, d, 0.0, false, 1f, false))
-                rem -= d
-                // A နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom in
-                if (rem > 0.02) {
-                    val f = take(FREEZE_A)
-                    pieces.add(FuPiece(1, 0.0, 0.0, f, aFrame, false, ZOOM, false))
-                    rem -= f
+            fun place(start: Double, d: Double): Double =
+                if (start + d > videoDur) maxOf(0.0, videoDur - d) else start
+            fun endScene() {
+                if (pieces.size > first) {
+                    val l = pieces.removeAt(pieces.size - 1)
+                    pieces.add(FuPiece(l.kind, l.srcStart, l.srcDur, l.outDur, l.frameAt, l.inv, l.zoomTo, true))
                 }
-                // A ပြန်ပြ
-                if (rem > 0.02) {
-                    val r = take(LIVE)
-                    val rd = minOf(r, aEnd - aStart)
-                    pieces.add(FuPiece(0, aEnd - rd, rd, r, 0.0, false, 1f, false))
-                    rem -= r
-                }
-                // A နောက်ဆုံးပုံ Flip + ဖြည်းဖြည်း zoom in
-                if (rem > 0.02) {
-                    val f = take(FREEZE_FLIP)
-                    pieces.add(FuPiece(1, 0.0, 0.0, f, aFrame, true, ZOOM, false))
-                    rem -= f
-                }
-                // နောက်ပြကွက် B slow motion (ထွက်ချိန် SLOW၊ မူရင်းက ထက်ဝက်)
-                var bEnd = aEnd
-                if (rem > 0.02) {
-                    val s = take(SLOW)
-                    var sd = s / 2.0
-                    var bStart = aEnd
-                    if (bStart + sd > videoDur) bStart = maxOf(0.0, videoDur - sd)
-                    sd = minOf(sd, videoDur - bStart)
-                    pieces.add(FuPiece(2, bStart, sd, sd * 2.0, 0.0, false, 1f, false))
-                    rem -= sd * 2.0
-                    bEnd = bStart + sd
-                    // B နောက်ဆုံးပုံ (အနည်းငယ်ပဲ zoom) ပြီးရင် fade out
-                    if (rem > 0.02) {
-                        val e = take(FREEZE_END)
-                        pieces.add(FuPiece(1, 0.0, 0.0, e, maxOf(bStart, bEnd - 0.05), false, 1.05f, true))
-                        rem -= e
-                    }
-                }
-                cursor = bEnd
             }
-            if (pieces.size > first) {
-                val l = pieces.removeAt(pieces.size - 1)
-                pieces.add(FuPiece(l.kind, l.srcStart, l.srcDur, l.outDur, l.frameAt, l.flip, l.zoomTo, true))
+            while (rem > 0.02) {
+                // ---- Scene 1 ----
+                var d = minOf(take(LIVE), videoDur)
+                val aS = place(cursor, d)
+                val aE = aS + d
+                pieces.add(FuPiece(0, aS, d, d, 0.0, false, 1f, false))
+                rem -= d
+                if (rem > 0.02) {
+                    val f = take(FREEZE_1)
+                    pieces.add(FuPiece(1, 0.0, 0.0, f, maxOf(aS, aE - 0.05), false, ZOOM, false))
+                    rem -= f
+                }
+                endScene()
+                cursor = aE
+                if (rem <= 0.02) break
+                // ---- Scene 2 (slow motion) ----
+                val s = take(SLOW_OUT)
+                val sd = minOf(s / 2.0, videoDur)
+                val bS = place(cursor, sd)
+                val bE = bS + sd
+                pieces.add(FuPiece(2, bS, sd, sd * 2.0, 0.0, false, 1f, false))
+                rem -= sd * 2.0
+                if (rem > 0.02) {
+                    val f = take(FREEZE_2)
+                    pieces.add(FuPiece(1, 0.0, 0.0, f, maxOf(bS, bE - 0.05), false, 1f, false))
+                    rem -= f
+                }
+                endScene()
+                cursor = bE
+                if (rem <= 0.02) break
+                // ---- Scene 3 (Flip) ----
+                val c = minOf(take(LIVE), videoDur)
+                val cS = place(cursor, c)
+                val cE = cS + c
+                pieces.add(FuPiece(0, cS, c, c, 0.0, true, 1f, false))
+                rem -= c
+                if (rem > 0.02) {
+                    val f = take(FREEZE_3)
+                    pieces.add(FuPiece(1, 0.0, 0.0, f, maxOf(cS, cE - 0.05), true, ZOOM, false))
+                    rem -= f
+                }
+                endScene()
+                cursor = cE
             }
         }
         return pieces
@@ -125,9 +124,12 @@ class ZoomIn(private val durUs: Long, private val to: Float) : MatrixTransformat
 class FadeOverlay(
     private val ends: List<Long>,   // fade-out ပြီးဆုံးမယ့်အချိန်များ (us)
     private val outUs: Long,
-    private val inUs: Long
+    private val inUs: Long,
+    w: Int,
+    h: Int
 ) : BitmapOverlay() {
-    private val bmp: Bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+    // ဗီဒီယိုအရွယ်အစားအပြည့် အနက်ရောင် (သေးသေးလေးဆိုရင် မမြင်ရလို့)
+    private val bmp: Bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
     override fun getBitmap(presentationTimeUs: Long): Bitmap = bmp
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
         var a = 0f

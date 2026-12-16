@@ -604,8 +604,8 @@ Format:
         layout.addView(label("━━ Fairuse ━━"))
         layout.addView(TextView(this).apply {
             text = t(
-                "ရုပ်အရှင် ၃s → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၄s → ရုပ်အရှင် ပြန်ပြ ၃s → Flip ပုံ ဖြည်းဖြည်း zoom ၄s → နောက်ပြကွက် slow motion ၄s → နောက်ဆုံးပုံ ၃s → fade out။ Logo၊ စာတန်း၊ border က zoom မလိုက်ဘဲ နေရာမှာ ကျန်ပါတယ်",
-                "Live 3s → last frame slow zoom 4s → replay 3s → flipped frame slow zoom 4s → next scene slow motion 4s → last frame 3s → fade out. Logo, subtitles and border stay in place"
+                "Scene 1: ရုပ်အရှင် ၃.၅s → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၄s → fade။ Scene 2: နောက်ပြကွက် slow motion ၃s → နောက်ဆုံးပုံ ၃s → fade။ Scene 3: နောက်ပြကွက် Flip → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၃s → fade။ Logo၊ စာတန်း၊ border က zoom မလိုက်ဘဲ နေရာမှာ ကျန်ပါတယ်",
+                "Scene 1: live 3.5s → last frame slow zoom 4s → fade. Scene 2: next scene slow motion 3s → last frame 3s → fade. Scene 3: next scene flipped → last frame slow zoom 3s → fade. Logo, subtitles and border stay in place"
             )
             textSize = 13f
         })
@@ -2469,14 +2469,8 @@ Format:
                         if (p.kind != 1) continue
                         val key = fuKey(p)
                         if (frames.containsKey(key)) continue
-                        var bmp = r.getFrameAtTime(Math.round(p.frameAt * 1000) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                        val bmp = r.getFrameAtTime(Math.round(p.frameAt * 1000) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
                             ?: throw IllegalStateException(t("ပုံသေ frame မယူနိုင်ပါ", "Couldn't grab a still frame"))
-                        if (p.flip) {
-                            val m = android.graphics.Matrix().apply { postScale(-1f, 1f) }
-                            val fl = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-                            bmp.recycle()
-                            bmp = fl
-                        }
                         val f = File(cacheDir, "fu_$key.jpg")
                         java.io.FileOutputStream(f).use { o -> bmp.compress(Bitmap.CompressFormat.JPEG, 92, o) }
                         bmp.recycle()
@@ -2485,14 +2479,20 @@ Format:
                 } finally {
                     r.release()
                 }
-                runOnUiThread { startFairusePass1(uri, pieces, frames, ed, outSz, outSpans, tmp1, tmp2, fade) }
+                runOnUiThread {
+                    val slowFiles = HashMap<Int, File>()
+                    val slowIdx = pieces.indices.filter { pieces[it].kind == 2 }
+                    prepSlow(uri, pieces, slowIdx, 0, slowFiles, ed) {
+                        startFairusePass1(uri, pieces, frames, slowFiles, ed, outSz, outSpans, tmp1, tmp2, fade)
+                    }
+                }
             } catch (e: Throwable) {
                 runOnUiThread { fairuseFail(e) }
             }
         }
     }
 
-    private fun fuKey(p: FuPiece): Int = Math.round(p.frameAt * 1000).toInt() * 2 + (if (p.flip) 1 else 0)
+    private fun fuKey(p: FuPiece): Int = Math.round(p.frameAt * 1000).toInt()
 
     private fun fairuseFail(e: Throwable) {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -2539,10 +2539,102 @@ Format:
         handler.postDelayed(poll, 500)
     }
 
+    // slow motion ပြကွက်တစ်ခုချင်းကို ဖြတ်ယူပြီး timestamp ကို ၂ ဆဆွဲဆန့် (re-encode မလုပ်)
+    private fun prepSlow(
+        uri: Uri,
+        pieces: List<FuPiece>,
+        idx: List<Int>,
+        k: Int,
+        out: HashMap<Int, File>,
+        ed: EditState,
+        then: () -> Unit
+    ) {
+        if (k >= idx.size) {
+            then()
+            return
+        }
+        try {
+            val p = pieces[idx[k]]
+            val raw = File(cacheDir, "fu_raw_$k.mp4")
+            raw.delete()
+            val clip = MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(Math.round(p.srcStart * 1000))
+                .setEndPositionMs(Math.round((p.srcStart + p.srcDur) * 1000))
+                .build()
+            val item = EditedMediaItem.Builder(MediaItem.Builder().setUri(uri).setClippingConfiguration(clip).build())
+                .setRemoveAudio(true)
+                .build()
+            runTransformer(
+                t("Slow motion ပြင်ဆင်နေသည် ${k + 1}/${idx.size}...", "Preparing slow motion ${k + 1}/${idx.size}..."),
+                { it.start(item, raw.absolutePath) }
+            ) {
+                worker.execute {
+                    try {
+                        val slow = File(cacheDir, "fu_slow_$k.mp4")
+                        slow.delete()
+                        stretchVideo(raw, slow, 2.0)
+                        raw.delete()
+                        out[idx[k]] = slow
+                        runOnUiThread { prepSlow(uri, pieces, idx, k + 1, out, ed, then) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { fairuseFail(e) }
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            fairuseFail(e)
+        }
+    }
+
+    private fun stretchVideo(src: File, dst: File, factor: Double) {
+        val ex = MediaExtractor()
+        ex.setDataSource(src.absolutePath)
+        var track = -1
+        for (i in 0 until ex.trackCount) {
+            if (ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                track = i
+                break
+            }
+        }
+        require(track >= 0) { "video track not found" }
+        ex.selectTrack(track)
+        val fmt = ex.getTrackFormat(track)
+        val rot = MediaMetadataRetriever().let { r ->
+            try {
+                r.setDataSource(src.absolutePath)
+                r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            } finally {
+                r.release()
+            }
+        }
+        val mux = MediaMuxer(dst.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            mux.setOrientationHint(rot)
+            val ti = mux.addTrack(fmt)
+            mux.start()
+            val declared = if (fmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
+            val buf = ByteBuffer.allocate(maxOf(declared, 4 * 1024 * 1024))
+            val info = MediaCodec.BufferInfo()
+            while (true) {
+                buf.clear()
+                val n = ex.readSampleData(buf, 0)
+                if (n < 0) break
+                info.set(0, n, (ex.sampleTime * factor).toLong(), ex.sampleFlags)
+                mux.writeSampleData(ti, buf, info)
+                ex.advance()
+            }
+            mux.stop()
+        } finally {
+            ex.release()
+            mux.release()
+        }
+    }
+
     private fun startFairusePass1(
         uri: Uri,
         pieces: List<FuPiece>,
         frames: Map<Int, File>,
+        slowFiles: Map<Int, File>,
         ed: EditState,
         outSz: IntArray,
         outSpans: List<Seg>,
@@ -2554,17 +2646,31 @@ Format:
             val items = ArrayList<EditedMediaItem>()
             val ends = ArrayList<Long>()
             var acc = 0L
-            for (p in pieces) {
+            val edInv = ed.copy().also { it.flip = !it.flip }
+            for ((pi, p) in pieces.withIndex()) {
                 val ms = Math.round(p.outDur * 1000)
+                val e = if (p.inv) edInv else ed
                 val vfx = ArrayList<androidx.media3.common.Effect>()
-                if (p.kind == 2) vfx.add(SpeedChangeEffect(0.5f))
-                if (ed.needsVideoEffect()) vfx.add(EditEffect(ed))
+                if (e.needsVideoEffect()) vfx.add(EditEffect(e))
                 if (p.kind == 1) {
                     vfx.add(ZoomIn(ms * 1000L, p.zoomTo))
                     items.add(
                         EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(frames[fuKey(p)]!!)))
                             .setDurationUs(ms * 1000L)
                             .setFrameRate(30)
+                            .setRemoveAudio(true)
+                            .setEffects(Effects(emptyList<AudioProcessor>(), vfx))
+                            .build()
+                    )
+                } else if (p.kind == 2) {
+                    val clip = MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(0)
+                        .setEndPositionMs(ms)
+                        .build()
+                    items.add(
+                        EditedMediaItem.Builder(
+                            MediaItem.Builder().setUri(Uri.fromFile(slowFiles[pi]!!)).setClippingConfiguration(clip).build()
+                        )
                             .setRemoveAudio(true)
                             .setEffects(Effects(emptyList<AudioProcessor>(), vfx))
                             .build()
@@ -2599,6 +2705,7 @@ Format:
                 { it.start(comp, tmp1.absolutePath) }
             ) {
                 frames.values.forEach { it.delete() }
+                slowFiles.values.forEach { it.delete() }
                 startFairusePass2(tmp1, tmp2, outSz, outSpans, ed, ends, fade)
             }
         } catch (e: Throwable) {
@@ -2619,7 +2726,7 @@ Format:
         try {
             val overlay = SubOverlay(outSpans, outSz[0], outSz[1], style.copy(), ed, 1.0)
             val overlays = ArrayList<TextureOverlay>()
-            if (fade) overlays.add(FadeOverlay(ends, 400_000L, 250_000L))
+            if (fade) overlays.add(FadeOverlay(ends, 400_000L, 250_000L, outSz[0], outSz[1]))
             overlays.add(overlay)
             val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(tmp1)))
                 .setRemoveAudio(true)
