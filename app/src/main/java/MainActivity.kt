@@ -625,6 +625,7 @@ Format:
             text = t("Save (Fairuse ဗီဒီယို → Gallery)", "Save (Fairuse video → Gallery)")
             setOnClickListener { saveVideoFile(File(filesDir, "fairuse.mp4"), "fairuse_") }
         })
+        buildThumbnailUi(layout)
         createPreview()
         buildSubtitleUi(layout)
 
@@ -2469,6 +2470,347 @@ Format:
             outSpans.map { it.start * used },
             outSpans.map { it.end * used }
         )
+    }
+
+    // ---- Thumbnail ----
+    private var thumbRatio = 0
+    private var thumbFrames: List<Bitmap> = emptyList()
+    private val thumbSelected = LinkedHashSet<Int>()
+    private var thumbTitles: List<String> = emptyList()
+    private var thumbTitle = ""
+    private var thumbShowLogo = true
+    private var thumbLogoCx = 0.88f
+    private var thumbLogoCy = 0.12f
+    private var thumbLogoSize = 0.16f
+    private lateinit var thumbView: ThumbnailView
+    private lateinit var thumbFrameRow: LinearLayout
+    private lateinit var thumbTitleBox: LinearLayout
+    private lateinit var thumbTitleInput: EditText
+
+    // ================= Thumbnail =================
+    private fun buildThumbnailUi(layout: LinearLayout) {
+        layout.addView(label(t("━━ Thumbnail ━━", "━━ Thumbnail ━━")))
+        val ratioRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("16:9", "9:16", "1:1").forEachIndexed { i, name ->
+            ratioRow.addView(Button(this).apply {
+                text = name
+                glassBtn(this, if (thumbRatio == i) ORANGE else 0xFF37474F.toInt())
+                setOnClickListener {
+                    thumbRatio = i
+                    buildUi(false)
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        layout.addView(ratioRow)
+        thumbView = ThumbnailView(this).apply {
+            ratioIdx = thumbRatio
+            logo = edit.logo
+            showLogo = thumbShowLogo
+            logoCx = thumbLogoCx
+            logoCy = thumbLogoCy
+            logoSize = thumbLogoSize
+            title = thumbTitle
+            frame = thumbSelected.firstOrNull()?.let { thumbFrames.getOrNull(it) }
+                ?: thumbFrames.firstOrNull()
+            onLogoMoved = {
+                thumbLogoCx = logoCx
+                thumbLogoCy = logoCy
+            }
+        }
+        layout.addView(thumbView)
+        layout.addView(Button(this).apply {
+            text = t("ဇာတ်ကွက် ပုံများ ထုတ်မယ် (၈ ပုံ)", "Extract scene frames (8)")
+            glassBtn(this, 0xFF00897B.toInt())
+            setOnClickListener { extractThumbFrames() }
+        })
+        thumbFrameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        layout.addView(HorizontalScrollView(this).apply { addView(thumbFrameRow) })
+        refreshThumbFrameRow()
+        layout.addView(Button(this).apply {
+            text = t("ခေါင်းစဉ် suggestion ထုတ်မယ်", "Suggest titles")
+            glassBtn(this, 0xFF00897B.toInt())
+            setOnClickListener { suggestThumbTitles() }
+        })
+        thumbTitleBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        layout.addView(thumbTitleBox)
+        refreshThumbTitles()
+        thumbTitleInput = EditText(this).apply {
+            hint = t("Thumbnail ခေါင်းစဉ် (ကိုယ်တိုင်လည်း ရေးနိုင်)", "Thumbnail title (or type your own)")
+            setText(thumbTitle)
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(e: Editable?) {
+                    thumbTitle = e?.toString() ?: ""
+                    if (::thumbView.isInitialized) {
+                        thumbView.title = thumbTitle
+                        thumbView.invalidate()
+                    }
+                }
+                override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+                override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            })
+        }
+        layout.addView(thumbTitleInput)
+        layout.addView(CheckBox(this).apply {
+            text = t("Logo ထည့်မယ် (ပုံပေါ်မှာ လက်နဲ့ ဆွဲရွှေ့နိုင်)", "Add logo (drag it on the picture)")
+            isChecked = thumbShowLogo
+            setOnCheckedChangeListener { _, c ->
+                thumbShowLogo = c
+                thumbView.showLogo = c
+                thumbView.logo = edit.logo
+                thumbView.invalidate()
+                if (c && edit.logo == null) {
+                    status.text = t("Logo မရှိသေးပါ — အောက်က Logo section မှာ အရင်ရွေးပါ", "No logo yet — choose one in the Logo section below")
+                }
+            }
+        })
+        val logoSizeLabel = TextView(this).apply {
+            text = t("Thumbnail logo အရွယ်", "Thumbnail logo size")
+            textSize = 14f
+        }
+        layout.addView(logoSizeLabel)
+        layout.addView(SeekBar(this).apply {
+            max = 100
+            progress = ((thumbLogoSize - 0.05f) / 0.005f).toInt().coerceIn(0, 100)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
+                    thumbLogoSize = 0.05f + p * 0.005f
+                    thumbView.logoSize = thumbLogoSize
+                    thumbView.logo = edit.logo
+                    thumbView.invalidate()
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        })
+        val sendRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        sendRow.addView(Button(this).apply {
+            text = "Gemini နဲ့ ထုတ်မယ်"
+            glassBtn(this, 0xFF1565C0.toInt())
+            setOnClickListener { sendThumbToAi("com.google.android.apps.bard", "Gemini") }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        sendRow.addView(Button(this).apply {
+            text = "ChatGPT နဲ့ ထုတ်မယ်"
+            glassBtn(this, 0xFF2E7D32.toInt())
+            setOnClickListener { sendThumbToAi("com.openai.chatgpt", "ChatGPT") }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        layout.addView(sendRow)
+        layout.addView(Button(this).apply {
+            text = t("ဒီ preview ပုံကို Gallery သိမ်းမယ်", "Save this preview image to Gallery")
+            setOnClickListener { saveThumbDraft() }
+        })
+    }
+
+    private fun refreshThumbFrameRow() {
+        if (!::thumbFrameRow.isInitialized) return
+        thumbFrameRow.removeAllViews()
+        thumbFrames.forEachIndexed { i, bmp ->
+            val iv = ImageView(this).apply {
+                setImageBitmap(bmp)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setPadding(6, 6, 6, 6)
+                setBackgroundColor(if (thumbSelected.contains(i)) ORANGE else 0x00000000)
+                setOnClickListener {
+                    if (thumbSelected.contains(i)) thumbSelected.remove(i) else thumbSelected.add(i)
+                    thumbView.frame = thumbSelected.firstOrNull()?.let { thumbFrames.getOrNull(it) } ?: bmp
+                    thumbView.invalidate()
+                    refreshThumbFrameRow()
+                }
+            }
+            thumbFrameRow.addView(iv, LinearLayout.LayoutParams(dp(150), dp(95)))
+        }
+    }
+
+    private fun refreshThumbTitles() {
+        if (!::thumbTitleBox.isInitialized) return
+        thumbTitleBox.removeAllViews()
+        thumbTitles.forEach { title ->
+            thumbTitleBox.addView(Button(this).apply {
+                text = title
+                glassBtn(this, if (thumbTitle == title) ORANGE else 0xFF37474F.toInt())
+                setOnClickListener {
+                    thumbTitle = title
+                    if (::thumbTitleInput.isInitialized) thumbTitleInput.setText(title)
+                    thumbView.title = title
+                    thumbView.invalidate()
+                    refreshThumbTitles()
+                }
+            })
+        }
+    }
+
+    private fun extractThumbFrames() {
+        val uri = videoUri
+        if (uri == null || durMs <= 0) {
+            status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
+            return
+        }
+        status.text = t("ဇာတ်ကွက် ပုံများ ထုတ်နေသည်...", "Extracting scene frames...")
+        worker.execute {
+            try {
+                val r = MediaMetadataRetriever()
+                r.setDataSource(this, uri)
+                val frames = ArrayList<Bitmap>()
+                try {
+                    for (i in 0 until 8) {
+                        val atMs = durMs * (i + 1) / 9
+                        val bmp = r.getFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        if (bmp != null) {
+                            val w = 640
+                            val h = (bmp.height * w / bmp.width).coerceAtLeast(1)
+                            frames.add(Bitmap.createScaledBitmap(bmp, w, h, true))
+                        }
+                    }
+                } finally {
+                    r.release()
+                }
+                runOnUiThread {
+                    thumbFrames = frames
+                    thumbSelected.clear()
+                    if (frames.isNotEmpty()) thumbSelected.add(0)
+                    thumbView.frame = frames.firstOrNull()
+                    thumbView.invalidate()
+                    refreshThumbFrameRow()
+                    status.text = t(
+                        "ပုံ ${frames.size} ပုံ ရပြီ ✅ ကြိုက်တဲ့ပုံတွေ နှိပ်ရွေးပါ (အများကြီး ရွေးလို့ရ)",
+                        "${frames.size} frames ready ✅ Tap the ones you like (multi-select)"
+                    )
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    status.text = t("ပုံထုတ် မရပါ ❌ ${e.message}", "Frame extraction failed ❌ ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun suggestThumbTitles() {
+        val texts = segments()?.map { it.text }
+            ?: cleanInput().lines().filter { it.isNotBlank() }
+        thumbTitles = ThumbUtil.suggestTitles(texts)
+        if (thumbTitles.isEmpty()) {
+            status.text = t(
+                "ခေါင်းစဉ် ထုတ်ဖို့ JSON / စာသား အရင်ထည့်ပါ",
+                "Add the JSON / narration text first"
+            )
+            return
+        }
+        refreshThumbTitles()
+        status.text = t("ခေါင်းစဉ် ${thumbTitles.size} ခု ရပြီ ✅ ကြိုက်ရာရွေးပါ", "${thumbTitles.size} titles ready ✅ Pick one")
+    }
+
+    private fun saveBitmapToGallery(bmp: Bitmap, name: String, png: Boolean): Uri? {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, if (png) "image/png" else "image/jpeg")
+            if (Build.VERSION.SDK_INT >= 29) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/CineCut")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        contentResolver.openOutputStream(uri)?.use { out ->
+            bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 92, out)
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            contentResolver.update(uri, done, null, null)
+        }
+        return uri
+    }
+
+    private fun saveThumbDraft() {
+        val bmp = ThumbUtil.compose(
+            thumbRatio, thumbView.frame, edit.logo, thumbShowLogo,
+            thumbLogoCx, thumbLogoCy, thumbLogoSize, thumbTitle
+        )
+        worker.execute {
+            val uri = saveBitmapToGallery(bmp, "thumbnail_${System.currentTimeMillis()}.jpg", false)
+            runOnUiThread {
+                status.text = if (uri != null) {
+                    t("Thumbnail ပုံ Gallery မှာ သိမ်းပြီးပါပြီ ✅", "Thumbnail saved to Gallery ✅")
+                } else {
+                    t("သိမ်း မရပါ ❌", "Save failed ❌")
+                }
+            }
+        }
+    }
+
+    private fun sendThumbToAi(pkg: String, appName: String) {
+        val picked = thumbSelected.mapNotNull { thumbFrames.getOrNull(it) }
+        if (picked.isEmpty()) {
+            status.text = t(
+                "ဇာတ်ကွက် ပုံအရင်ထုတ်ပြီး ကြိုက်တဲ့ပုံ ရွေးပါ",
+                "Extract scene frames and pick at least one"
+            )
+            return
+        }
+        if (thumbTitle.isBlank()) {
+            status.text = t("ခေါင်းစဉ် အရင်ရွေးပါ / ရေးပါ", "Pick or type a title first")
+            return
+        }
+        val ratioName = listOf("16:9", "9:16", "1:1")[thumbRatio]
+        val (ow, oh) = ThumbUtil.outSize(thumbRatio)
+        val logoPos = when {
+            thumbLogoCx > 0.66f && thumbLogoCy < 0.33f -> "top-right corner"
+            thumbLogoCx < 0.33f && thumbLogoCy < 0.33f -> "top-left corner"
+            thumbLogoCx > 0.66f && thumbLogoCy > 0.66f -> "bottom-right corner"
+            thumbLogoCx < 0.33f && thumbLogoCy > 0.66f -> "bottom-left corner"
+            else -> "near the center"
+        }
+        val prompt = buildString {
+            append("Create an eye-catching YouTube thumbnail, aspect ratio $ratioName (${ow}x${oh}), ")
+            append("using the attached scene image(s) from my video. Keep the same characters, faces, ")
+            append("clothes and setting as in the attached images. Make it dramatic and emotional, ")
+            append("bright vivid colors, strong contrast, close-up composition.\n")
+            append("Put this exact Burmese title text in very large bold letters at the bottom, ")
+            append("white text with black outline, spelled exactly as written:\n\"$thumbTitle\"\n")
+            if (thumbShowLogo && edit.logo != null) {
+                append("The last attached image is my channel logo. Place it small in the $logoPos, ")
+                append("unchanged, on top of the thumbnail.\n")
+            }
+            append("Do not add any other text.")
+        }
+        clipboardSet(prompt)
+        status.text = t("ပုံတွေ ပြင်ဆင်နေသည်...", "Preparing images...")
+        worker.execute {
+            try {
+                val uris = ArrayList<Uri>()
+                picked.forEachIndexed { i, bmp ->
+                    saveBitmapToGallery(bmp, "thumb_scene_${System.currentTimeMillis()}_$i.jpg", false)
+                        ?.let { uris.add(it) }
+                }
+                if (thumbShowLogo && edit.logo != null) {
+                    saveBitmapToGallery(edit.logo!!, "thumb_logo_${System.currentTimeMillis()}.png", true)
+                        ?.let { uris.add(it) }
+                }
+                runOnUiThread {
+                    val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = "image/*"
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                        putExtra(Intent.EXTRA_TEXT, prompt)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    try {
+                        startActivity(Intent(send).setPackage(pkg))
+                    } catch (e: Exception) {
+                        try {
+                            startActivity(Intent.createChooser(send, appName))
+                        } catch (e2: Exception) {
+                            status.text = t("Share မဖွင့်နိုင်ပါ ❌ ${e2.message}", "Can't open share ❌ ${e2.message}")
+                            return@runOnUiThread
+                        }
+                    }
+                    status.text = t(
+                        "$appName ဖွင့်ပြီးပါပြီ ✅ Prompt မပါလာရင် clipboard ကနေ paste လုပ်ပြီး မြှား (➤) နှိပ်ပို့ပါ",
+                        "$appName opened ✅ If the prompt is missing, paste it from clipboard and tap send (➤)"
+                    )
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    status.text = t("ပို့မရပါ ❌ ${e.message}", "Send failed ❌ ${e.message}")
+                }
+            }
+        }
     }
 
     private var fuFadeOn = true
