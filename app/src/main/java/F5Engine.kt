@@ -1,0 +1,227 @@
+package com.me.recap
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.FloatBuffer
+import java.nio.IntBuffer
+import java.nio.LongBuffer
+import java.util.zip.ZipInputStream
+
+/**
+ * F5-Myanmar-TTS zero-shot voice clone engine (ONNX, fp32 io).
+ * Pack: F5_Preprocess.onnx, F5_Transformer.onnx (int8), F5_Decode.onnx,
+ * vocab.txt — downloaded from the f5-pack-v1 GitHub Release.
+ */
+object F5Engine {
+
+    const val PACK_URL =
+        "https://github.com/oneplus34951/OneplusRecap/releases/download/f5-pack-v1/f5_model_pack.zip"
+
+    private val REQUIRED = listOf(
+        "F5_Preprocess.onnx", "F5_Transformer.onnx", "F5_Decode.onnx", "vocab.txt"
+    )
+    private const val MAX_ZIP_BYTES = 1200L * 1024 * 1024
+    private const val STEPS = 16
+    private const val HOP = 256
+    const val RATE = 24000
+
+    fun isInstalled(dir: File) = REQUIRED.all { File(dir, it).length() > 0 }
+
+    fun downloadAndInstall(filesDir: File, dir: File, progress: (Long, Long) -> Unit) {
+        val tmpZip = File(filesDir, "f5_model_pack.zip.part")
+        val staging = File(filesDir, "f5_staging")
+        try {
+            download(tmpZip, progress)
+            staging.deleteRecursively()
+            staging.mkdirs()
+            unzip(tmpZip, staging)
+            for (name in REQUIRED) {
+                require(File(staging, name).length() > 0) { "F5 pack မှာ $name မပါပါ" }
+            }
+            dir.mkdirs()
+            for (name in REQUIRED) {
+                File(staging, name).copyTo(File(dir, name), overwrite = true)
+            }
+        } finally {
+            tmpZip.delete()
+            staging.deleteRecursively()
+        }
+    }
+
+    private fun download(out: File, progress: (Long, Long) -> Unit) {
+        var url = URL(PACK_URL)
+        var redirects = 0
+        while (true) {
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 30_000
+                readTimeout = 60_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "CineCut-Android")
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location")
+                        ?: throw IllegalStateException("download redirect မရှိပါ")
+                    if (++redirects > 5) throw IllegalStateException("download redirect များလွန်းပါတယ်")
+                    url = URL(url, location)
+                    continue
+                }
+                if (code != HttpURLConnection.HTTP_OK) {
+                    throw IllegalStateException(
+                        "F5 pack download မရပါ (HTTP $code) — GitHub Actions မှာ " +
+                            "Export F5 pack workflow run ပြီးပြီလား စစ်ပါ"
+                    )
+                }
+                val total = conn.contentLengthLong
+                var downloaded = 0L
+                conn.inputStream.buffered().use { input ->
+                    out.outputStream().buffered().use { output ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            downloaded += n
+                            if (downloaded > MAX_ZIP_BYTES) {
+                                throw IllegalStateException("F5 pack အရမ်းကြီးနေပါတယ်")
+                            }
+                            output.write(buf, 0, n)
+                            progress(downloaded, total)
+                        }
+                    }
+                }
+                if (total > 0 && downloaded != total) {
+                    throw IllegalStateException("Download မပြည့်ပါ ($downloaded / $total bytes)")
+                }
+                return
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    private fun unzip(zip: File, staging: File) {
+        ZipInputStream(zip.inputStream().buffered()).use { zin ->
+            var entry = zin.nextEntry
+            while (entry != null) {
+                val name = File(entry.name).name
+                if (!entry.isDirectory && name in REQUIRED) {
+                    File(staging, name).outputStream().buffered().use { zin.copyTo(it) }
+                }
+                zin.closeEntry()
+                entry = zin.nextEntry
+            }
+        }
+    }
+
+    /**
+     * Synthesize [genText] in the voice of [refSamples] (24 kHz mono float,
+     * transcript [refText]). Writes 24 kHz wav to [out].
+     * Returns elapsed seconds. [progress] gets (step, STEPS).
+     */
+    fun synthesize(
+        dir: File,
+        refSamples: FloatArray,
+        refText: String,
+        genText: String,
+        out: File,
+        progress: (Int, Int) -> Unit
+    ): Double {
+        val started = System.nanoTime()
+        val vocab = HashMap<String, Int>()
+        File(dir, "vocab.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEachIndexed { i, line -> vocab[line] = i }
+        }
+        val ref = if (refText.endsWith(" ")) refText else "$refText "
+        val ids = (ref + genText).map { vocab[it.toString()] ?: 0 }.toIntArray()
+        val refFrames = refSamples.size / HOP
+        val refBytes = ref.toByteArray(Charsets.UTF_8).size.coerceAtLeast(1)
+        val genBytes = genText.toByteArray(Charsets.UTF_8).size
+        val duration = refFrames + (refFrames.toDouble() / refBytes * genBytes).toInt()
+
+        val env = OrtEnvironment.getEnvironment()
+        val opts = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 8))
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        }
+        val pre = env.createSession(File(dir, "F5_Preprocess.onnx").absolutePath, opts)
+        val tra = env.createSession(File(dir, "F5_Transformer.onnx").absolutePath, opts)
+        val dec = env.createSession(File(dir, "F5_Decode.onnx").absolutePath, opts)
+        try {
+            val preOut = pre.run(
+                mapOf(
+                    "audio" to OnnxTensor.createTensor(
+                        env, FloatBuffer.wrap(refSamples),
+                        longArrayOf(1, 1, refSamples.size.toLong())
+                    ),
+                    "text_ids" to OnnxTensor.createTensor(
+                        env, IntBuffer.wrap(ids), longArrayOf(1, ids.size.toLong())
+                    ),
+                    "max_duration" to OnnxTensor.createTensor(
+                        env, LongBuffer.wrap(longArrayOf(duration.toLong())), longArrayOf(1)
+                    )
+                )
+            )
+            val parts = HashMap<String, ai.onnxruntime.OnnxValue>()
+            pre.outputNames.forEachIndexed { i, name -> parts[name] = preOut[i] }
+            var noise = parts.getValue("noise")
+            for (step in 0 until STEPS) {
+                progress(step + 1, STEPS)
+                val traOut = tra.run(
+                    mapOf(
+                        "noise" to noise,
+                        "rope_cos" to parts.getValue("rope_cos"),
+                        "rope_sin" to parts.getValue("rope_sin"),
+                        "cat_mel_text" to parts.getValue("cat_mel_text"),
+                        "cat_mel_text_drop" to parts.getValue("cat_mel_text_drop"),
+                        "time_step" to OnnxTensor.createTensor(
+                            env, IntBuffer.wrap(intArrayOf(step)), longArrayOf(1)
+                        )
+                    )
+                )
+                noise = traOut[0]
+            }
+            val decOut = dec.run(
+                mapOf(
+                    "denoised" to noise,
+                    "ref_signal_len" to parts.getValue("ref_signal_len"),
+                    "rms_scale" to parts.getValue("rms_scale"),
+                    "ref_mel_tail" to parts.getValue("ref_mel_tail")
+                )
+            )
+            val wavTensor = decOut[0] as OnnxTensor
+            val buf = wavTensor.floatBuffer
+            val samples = FloatArray(buf.remaining())
+            buf.get(samples)
+            writeWav(out, samples)
+        } finally {
+            pre.close(); tra.close(); dec.close(); opts.close()
+        }
+        return (System.nanoTime() - started) / 1e9
+    }
+
+    private fun writeWav(out: File, samples: FloatArray) {
+        val dataSize = samples.size * 2
+        out.outputStream().buffered().use { o ->
+            fun str(s: String) = o.write(s.toByteArray(Charsets.US_ASCII))
+            fun int32(v: Int) {
+                o.write(v and 0xFF); o.write((v shr 8) and 0xFF)
+                o.write((v shr 16) and 0xFF); o.write((v shr 24) and 0xFF)
+            }
+            fun int16(v: Int) {
+                o.write(v and 0xFF); o.write((v shr 8) and 0xFF)
+            }
+            str("RIFF"); int32(36 + dataSize); str("WAVE")
+            str("fmt "); int32(16); int16(1); int16(1)
+            int32(RATE); int32(RATE * 2); int16(2); int16(16)
+            str("data"); int32(dataSize)
+            for (s in samples) {
+                int16((s.coerceIn(-1f, 1f) * 32767).toInt())
+            }
+        }
+    }
+}

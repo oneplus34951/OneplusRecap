@@ -94,6 +94,8 @@ class MainActivity : Activity() {
     private val voiceCode = 1010
     private val recordPermCode = 1011
     private var recorder: VoiceRecorder? = null
+    private var f5RecordMode = false
+    private var f5RecordBtn: Button? = null
     private var recordBtn: Button? = null
     private lateinit var bgImage: ImageView
     private lateinit var dimView: View
@@ -519,6 +521,27 @@ Format:
             text = t("ကိုယ့်အသံ စမ်းနားထောင်မယ်", "Preview my cloned voice")
             setOnClickListener { previewVoice() }
         }
+        val f5Label = label(t("F5 အသံ Clone (ပိုတူတဲ့ model အကြီး — speed test)",
+            "F5 voice clone (bigger, closer model — speed test)"))
+        val f5DownloadBtn = Button(this).apply {
+            text = t("F5 engine download လုပ်မယ် (~410 MB)", "Download F5 engine (~410 MB)")
+            setOnClickListener { downloadF5Pack() }
+        }
+        val f5Script = TextView(this).apply {
+            text = t("F5 အတွက် အောက်ကစာကို ပုံမှန်အသံနဲ့ ဖတ်သွင်းပါ:\n" +
+                "မင်္ဂလာပါ။ ကျွန်တော်က စိုးမင်းဦး ဖြစ်ပါတယ်။ ဒီနေ့ ဇာတ်လမ်းအကျဉ်းလေးကို စတင်လိုက်ကြရအောင်။",
+                "For F5, record the Burmese script shown in Myanmar mode.")
+            textSize = 14f
+        }
+        val f5RecBtn = Button(this).apply {
+            text = t("F5 အတွက် အသံသွင်းမယ်", "Record for F5")
+            setOnClickListener { toggleF5Record() }
+        }
+        f5RecordBtn = f5RecBtn
+        val f5PreviewBtn = Button(this).apply {
+            text = t("F5 စမ်းအသံ ထုတ်မယ် (speed test)", "Generate F5 preview (speed test)")
+            setOnClickListener { f5Preview() }
+        }
         val speedLabel = TextView(this).apply {
             text = t(t("မြန်နှုန်း ${Math.round(speed * 10) / 10.0}x", "Speed ${Math.round(speed * 10) / 10.0}x"), "Speed ${Math.round(speed * 10) / 10.0}x")
             textSize = 16f
@@ -705,6 +728,10 @@ Format:
         layout.addView(cloneScript)
         layout.addView(rowOf(recBtn, pickVoiceBtn))
         layout.addView(previewVoiceBtn)
+        layout.addView(f5Label)
+        layout.addView(f5DownloadBtn)
+        layout.addView(f5Script)
+        layout.addView(rowOf(f5RecBtn, f5PreviewBtn))
         layout.addView(speedLabel)
         layout.addView(speedBar)
         layout.addView(voiceLabel)
@@ -1069,7 +1096,13 @@ Format:
                 status.text = t("အသံ မရပါ — ပြန်သွင်းပါ", "No audio captured — try again")
                 return
             }
-            cloneAndPreview { samples }
+            if (f5RecordMode) {
+                f5RecordMode = false
+                f5RecordBtn?.text = t("F5 အတွက် အသံသွင်းမယ်", "Record for F5")
+                saveF5Ref(samples)
+            } else {
+                cloneAndPreview { samples }
+            }
             return
         }
         if (busy) {
@@ -1180,6 +1213,128 @@ Format:
                     "${stats.chunks} parts) — listen to the preview. " +
                     "Record a longer sample if it does not sound like you yet"
             )
+        }
+    }
+
+    private fun f5Dir() = File(filesDir, "f5model")
+    private fun f5RefFile() = File(File(filesDir, "voice"), "f5_ref.wav")
+
+    private fun downloadF5Pack() {
+        if (busy) return
+        runJob(t("F5 engine download လုပ်နေသည်...", "Downloading F5 engine...")) {
+            var lastPercent = -1
+            F5Engine.downloadAndInstall(filesDir, f5Dir()) { downloaded, total ->
+                val percent = if (total > 0) (downloaded * 100 / total).toInt() else -1
+                if (percent != lastPercent) {
+                    lastPercent = percent
+                    val mb = downloaded / 1024 / 1024
+                    runOnUiThread {
+                        status.text = t(
+                            "F5 engine download လုပ်နေသည်... $percent% ($mb MB)",
+                            "Downloading F5 engine... $percent% ($mb MB)"
+                        )
+                    }
+                }
+            }
+            t("F5 engine download ပြီးပါပြီ ✅ F5 အတွက် အသံသွင်းပြီး စမ်းအသံ ထုတ်ကြည့်ပါ",
+                "F5 engine downloaded ✅ Record for F5, then generate the preview")
+        }
+    }
+
+    private fun toggleF5Record() {
+        if (recorder != null) {
+            toggleRecord()
+            return
+        }
+        if (busy) {
+            status.text = t("အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ", "Busy, please wait")
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), recordPermCode)
+            return
+        }
+        f5RecordMode = true
+        startRecording()
+        f5RecordBtn?.text = t("ရပ်မယ်", "Stop")
+        status.text = t(
+            "F5 အတွက် အသံသွင်းနေသည်... စာကို ဖတ်ပြီးရင် ရပ်ပါ:\n" +
+                "မင်္ဂလာပါ။ ကျွန်တော်က စိုးမင်းဦး ဖြစ်ပါတယ်။ ဒီနေ့ ဇာတ်လမ်းအကျဉ်းလေးကို စတင်လိုက်ကြရအောင်။",
+            "Recording for F5... read the script, then stop"
+        )
+    }
+
+    /** Save recorded 44.1 kHz samples as 24 kHz mono wav for F5. */
+    private fun saveF5Ref(samples: FloatArray) {
+        val ratio = 44100.0 / F5Engine.RATE
+        val outLen = (samples.size / ratio).toInt()
+        val out = FloatArray(outLen)
+        for (i in 0 until outLen) {
+            val pos = i * ratio
+            val idx = pos.toInt().coerceAtMost(samples.size - 2)
+            val frac = (pos - idx).toFloat()
+            out[i] = samples[idx] * (1 - frac) + samples[idx + 1] * frac
+        }
+        val file = f5RefFile()
+        file.parentFile?.mkdirs()
+        val dataSize = out.size * 2
+        file.outputStream().buffered().use { o ->
+            fun str(x: String) = o.write(x.toByteArray(Charsets.US_ASCII))
+            fun int32(v: Int) {
+                o.write(v and 0xFF); o.write((v shr 8) and 0xFF)
+                o.write((v shr 16) and 0xFF); o.write((v shr 24) and 0xFF)
+            }
+            fun int16(v: Int) { o.write(v and 0xFF); o.write((v shr 8) and 0xFF) }
+            str("RIFF"); int32(36 + dataSize); str("WAVE")
+            str("fmt "); int32(16); int16(1); int16(1)
+            int32(F5Engine.RATE); int32(F5Engine.RATE * 2); int16(2); int16(16)
+            str("data"); int32(dataSize)
+            for (v in out) int16((v.coerceIn(-1f, 1f) * 32767).toInt())
+        }
+        status.text = t(
+            "F5 အသံ သိမ်းပြီးပါပြီ ✅ (${"%.1f".format(out.size.toDouble() / F5Engine.RATE)} စက္ကန့်) — " +
+                "F5 စမ်းအသံ ထုတ်ကြည့်ပါ",
+            "F5 voice saved ✅ — now generate the F5 preview"
+        )
+    }
+
+    private fun f5Preview() {
+        if (!F5Engine.isInstalled(f5Dir())) {
+            status.text = t("F5 engine ကို အရင် download လုပ်ပါ", "Download the F5 engine first")
+            return
+        }
+        if (!f5RefFile().exists()) {
+            status.text = t("F5 အတွက် အသံ အရင်သွင်းပါ", "Record your voice for F5 first")
+            return
+        }
+        stopPlayer()
+        runJob(t("F5 စမ်းအသံ ထုတ်နေသည်...", "Generating F5 preview...")) {
+            val bytes = f5RefFile().readBytes()
+            val n = (bytes.size - 44) / 2
+            val ref = FloatArray(n)
+            for (i in 0 until n) {
+                val lo = bytes[44 + i * 2].toInt() and 0xFF
+                val hi = bytes[44 + i * 2 + 1].toInt()
+                ref[i] = ((hi shl 8) or lo) / 32768f
+            }
+            val out = File(filesDir, "f5_preview.wav")
+            val seconds = F5Engine.synthesize(
+                f5Dir(), ref,
+                "မင်္ဂလာပါ။ ကျွန်တော်က စိုးမင်းဦး ဖြစ်ပါတယ်။ ဒီနေ့ ဇာတ်လမ်းအကျဉ်းလေးကို စတင်လိုက်ကြရအောင်။",
+                "ဒီနေ့တော့ ရွာလေးတစ်ရွာမှာ နေထိုင်တဲ့ လူငယ်လေးတစ်ယောက်ရဲ့ အကြောင်းကို " +
+                    "ပြောပြသွားမှာ ဖြစ်ပါတယ်။ သူ့ဘဝမှာ မမျှော်လင့်ထားတဲ့ အဖြစ်အပျက်တွေ ဖြစ်လာခဲ့ပါတယ်။",
+                out
+            ) { step, total ->
+                runOnUiThread {
+                    status.text = t(
+                        "F5 စမ်းအသံ ထုတ်နေသည်... အဆင့် $step/$total",
+                        "Generating F5 preview... step $step/$total"
+                    )
+                }
+            }
+            runOnUiThread { playFile(out) }
+            t("F5 စမ်းအသံ ပြီးပါပြီ ✅ ကြာချိန် ${"%.0f".format(seconds)} စက္ကန့် — နားထောင်ကြည့်ပါ",
+                "F5 preview done ✅ took ${"%.0f".format(seconds)} s — listen to it")
         }
     }
 
