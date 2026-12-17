@@ -524,7 +524,7 @@ Format:
         val f5Label = label(t("F5 အသံ Clone (ပိုတူတဲ့ model အကြီး — speed test)",
             "F5 voice clone (bigger, closer model — speed test)"))
         val f5DownloadBtn = Button(this).apply {
-            text = t("F5 engine download လုပ်မယ် (~410 MB)", "Download F5 engine (~410 MB)")
+            text = t("F5 engine download လုပ်မယ် (~425 MB)", "Download F5 engine (~425 MB)")
             setOnClickListener { downloadF5Pack() }
         }
         val f5Script = TextView(this).apply {
@@ -722,12 +722,6 @@ Format:
         })
         layout.addView(input)
         layout.addView(rowOf(parseBtn, clearJsonBtn))
-        layout.addView(label(t("ကိုယ့်အသံ Clone (Colab မလိုပါ)", "Clone my voice (no Colab)")))
-        layout.addView(downloadBtn)
-        layout.addView(modelBtn)
-        layout.addView(cloneScript)
-        layout.addView(rowOf(recBtn, pickVoiceBtn))
-        layout.addView(previewVoiceBtn)
         layout.addView(f5Label)
         layout.addView(f5DownloadBtn)
         layout.addView(f5Script)
@@ -736,8 +730,6 @@ Format:
         layout.addView(speedBar)
         layout.addView(voiceLabel)
         layout.addView(voiceBar)
-        layout.addView(cfgLabel)
-        layout.addView(cfgBar)
         layout.addView(speakBtn)
         layout.addView(listenBtn)
         layout.addView(saveBtn)
@@ -1129,11 +1121,19 @@ Format:
             runOnUiThread {
                 val sec = elapsed.toInt()
                 recordBtn?.text = t("ရပ်မယ် ($sec စက္ကန့်)", "Stop ($sec s)")
-                status.text = t(
-                    "အသံသွင်းနေသည်... $sec စက္ကန့် (အသံအဆင့် ${levelDb.toInt()} dB)\n" +
-                        "၃၀–၄၅ စက္ကန့်လောက် ဖတ်ပြီးမှ ရပ်ပါ",
-                    "Recording... $sec s (level ${levelDb.toInt()} dB)\nRead for 30-45 s, then stop"
-                )
+                status.text = if (f5RecordMode) {
+                    t(
+                        "F5 အတွက် အသံသွင်းနေသည်... $sec စက္ကန့် (အသံအဆင့် ${levelDb.toInt()} dB)\n" +
+                            "စာဖတ်ပြီးရင် ရပ်ပါ",
+                        "Recording for F5... $sec s (level ${levelDb.toInt()} dB)\nStop when done reading"
+                    )
+                } else {
+                    t(
+                        "အသံသွင်းနေသည်... $sec စက္ကန့် (အသံအဆင့် ${levelDb.toInt()} dB)\n" +
+                            "၃၀–၄၅ စက္ကန့်လောက် ဖတ်ပြီးမှ ရပ်ပါ",
+                        "Recording... $sec s (level ${levelDb.toInt()} dB)\nRead for 30-45 s, then stop"
+                    )
+                }
             }
         }
         try {
