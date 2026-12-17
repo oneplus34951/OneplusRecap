@@ -168,12 +168,14 @@ class MainActivity : Activity() {
     private var videoUri: Uri? = null
     private var speed = 1.0
     private var voiceSpeed = 1.0
+    private var cfgVal = 3.0f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         super.onCreate(savedInstanceState)
         themeDim = prefs.getFloat("theme_dim", 0.55f)
         narr = prefs.getInt("narr", 0).coerceIn(0, 11)
+        cfgVal = prefs.getFloat("cfg", 3.0f).coerceIn(3.0f, 7.0f)
         themeBitmap = loadThemeBitmap()
         isEn = prefs.getString("lang", "my") == "en"
         EditState.en = isEn
@@ -553,6 +555,25 @@ Format:
                 override fun onStopTrackingTouch(bar: SeekBar?) {}
             })
         }
+        val cfgLabel = TextView(this).apply {
+            text = t("အသံတူညီမှု (CFG) $cfgVal — မြှင့်လေ ကိုယ့်အသံနဲ့ တူလေ၊ အရမ်းမြှင့်ရင် အသံပျက်နိုင်",
+                "Voice similarity (CFG) $cfgVal — higher is closer to your voice, too high may distort")
+            textSize = 14f
+        }
+        val cfgBar = SeekBar(this).apply {
+            max = 8
+            progress = Math.round((cfgVal - 3.0f) / 0.5f).coerceIn(0, 8)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
+                    cfgVal = 3.0f + p * 0.5f
+                    prefs.edit().putFloat("cfg", cfgVal).apply()
+                    cfgLabel.text = t("အသံတူညီမှု (CFG) $cfgVal — မြှင့်လေ ကိုယ့်အသံနဲ့ တူလေ၊ အရမ်းမြှင့်ရင် အသံပျက်နိုင်",
+                        "Voice similarity (CFG) $cfgVal — higher is closer to your voice, too high may distort")
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }
         val speakBtn = Button(this).apply {
             text = t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
             setOnClickListener { speak() }
@@ -688,6 +709,8 @@ Format:
         layout.addView(speedBar)
         layout.addView(voiceLabel)
         layout.addView(voiceBar)
+        layout.addView(cfgLabel)
+        layout.addView(cfgBar)
         layout.addView(speakBtn)
         layout.addView(listenBtn)
         layout.addView(saveBtn)
@@ -1187,6 +1210,7 @@ Format:
     private fun synthesizePreview(): File {
         val preview = File(filesDir, "voice_preview.wav")
         val e = TtsEngine(modelDir(), voiceFile())
+        e.cfg = cfgVal
         try {
             e.synthesize(
                 "မင်္ဂလာပါ။ ဒါက ကိုယ့်အသံနဲ့ ဖတ်ထားတဲ့ စမ်းသပ်အသံပါ။ " +
@@ -1380,6 +1404,7 @@ Format:
         val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
         runJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
             val e = engine ?: TtsEngine(modelDir(), voiceFile()).also { engine = it }
+            e.cfg = cfgVal
             val began = System.currentTimeMillis()
             val progress = { i: Int, n: Int ->
                 runOnUiThread { status.text = t("အသံထုတ်နေသည်... $i/$n", "Generating voice... $i/$n") }

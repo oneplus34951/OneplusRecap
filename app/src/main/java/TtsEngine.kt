@@ -148,6 +148,9 @@ class TtsEngine(private val modelDir: File, private val voiceFile: File) {
     private val ids: Map<Char, Long>
     private var closed = false
 
+    /** Guidance strength: higher = closer to cloned voice, may distort. */
+    var cfg: Float = 3.0f
+
     init {
         val bytes = ByteBuffer.wrap(voiceFile.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
         voice = FloatArray(bytes.remaining() / 4).also { bytes.asFloatBuffer().get(it) }
@@ -226,15 +229,18 @@ class TtsEngine(private val modelDir: File, private val voiceFile: File) {
         val mask = FloatArray(total) { 1f }
         val len = total.toLong()
         for (step in 0 until STEPS) {
-            val v = run(
-                decoder, mapOf(
-                    "t" to tensor(floatArrayOf(step.toFloat() / STEPS)),
-                    "x" to tensor(z, 1, MELS.toLong(), len),
-                    "mask" to tensor(mask, 1, 1, len),
-                    "mu" to tensor(muY, 1, MELS.toLong(), len),
-                    "c" to voiceTensor()
-                )
-            )[0]
+            val inputs = mutableMapOf(
+                "t" to tensor(floatArrayOf(step.toFloat() / STEPS)),
+                "x" to tensor(z, 1, MELS.toLong(), len),
+                "mask" to tensor(mask, 1, 1, len),
+                "mu" to tensor(muY, 1, MELS.toLong(), len),
+                "c" to voiceTensor()
+            )
+            // Newer model packs take cfg as an input; older packs baked in 3.0
+            if (decoder.inputNames.contains("cfg")) {
+                inputs["cfg"] = tensor(floatArrayOf(cfg))
+            }
+            val v = run(decoder, inputs)[0]
             for (i in z.indices) z[i] += v[i] / STEPS
         }
         return run(vocoder, mapOf("mel" to tensor(z, 1, MELS.toLong(), len)))[0]
