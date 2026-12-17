@@ -5,7 +5,7 @@ Runs anywhere with CPU PyTorch (GitHub Actions, a laptop, ...) -- no Colab
 and no user voice needed. The pack contains only model files:
 
     text_part.onnx    x, x_lengths, c        -> mu_x, logw
-    decoder_step.onnx t, x, mask, mu, c      -> out   (CFG 3.0 baked in)
+    decoder_step.onnx t, x, mask, mu, c, cfg -> out   (CFG adjustable in app)
     vocoder.onnx      mel                    -> wav
     ref_encoder.onnx  mel [1, 128, T]        -> c [1, 256]  (voice cloning)
     symbols.txt
@@ -86,21 +86,21 @@ class TextPart(torch.nn.Module):
 
 
 class DecoderStep(torch.nn.Module):
-    """One flow-matching decoder step with classifier-free guidance baked in."""
+    """One flow-matching decoder step; CFG is an input so the app can
+    trade voice similarity against quality with a slider (default 3.0)."""
 
-    def __init__(self, model, cfg=CFG):
+    def __init__(self, model):
         super().__init__()
         self.est = model.decoder.estimator
         self.register_buffer("fs", model.fake_speaker.detach().clone())
         self.register_buffer("fc", model.fake_content.detach().clone())
-        self.cfg = cfg
 
-    def forward(self, t, x, mask, mu, c):
+    def forward(self, t, x, mask, mu, c, cfg):
         cond = self.est(t, x, mask, mu, c)
         fc = self.fc.repeat(x.size(0), 1, x.size(-1))
         fs = self.fs.repeat(x.size(0), 1)
         unc = self.est(t, x, mask, fc, fs)
-        return unc + self.cfg * (cond - unc)
+        return unc + cfg * (cond - unc)
 
 
 class RefEncoder(torch.nn.Module):
@@ -301,6 +301,7 @@ def main():
                 "x": long.numpy(),
                 "x_lengths": np.array([long.size(1)], dtype=np.int64),
                 "c": c.numpy(),
+                "cfg": np.array(CFG, dtype=np.float32),
             },
         )
         check("text_part mu_x", mu_torch.numpy(), mu_onnx)
@@ -318,13 +319,14 @@ def main():
                 torch.ones(1, 1, frames),
                 torch.randn(1, n_mels, frames, generator=gen),
                 c,
+                torch.tensor(CFG),
             )
 
         export_onnx(
             step,
             decoder_sample(100, seed=1),
             work / "decoder_step.onnx",
-            input_names=["t", "x", "mask", "mu", "c"],
+            input_names=["t", "x", "mask", "mu", "c", "cfg"],
             output_names=["out"],
             dynamic_axes={"x": {2: "T"}, "mask": {2: "T"}, "mu": {2: "T"}, "out": {2: "T"}},
         )
@@ -339,6 +341,7 @@ def main():
                 "mask": sample[2].numpy(),
                 "mu": sample[3].numpy(),
                 "c": c.numpy(),
+                "cfg": np.array(CFG, dtype=np.float32),
             },
         )[0]
         check("decoder_step", dec_torch, dec_onnx)
