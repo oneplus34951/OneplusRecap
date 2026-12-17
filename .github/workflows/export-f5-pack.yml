@@ -47,8 +47,8 @@ jobs:
           # F5-Myanmar uses v1 arch settings (text_mask_padding true,
           # pe_attn_head null); exporting as v0 produces noise.
           python - <<'PY'
-          import f5_tts, pathlib
-          cfg = pathlib.Path(f5_tts.__file__).parent / "configs" / "F5TTS_Base.yaml"
+          import pathlib, sysconfig
+          cfg = pathlib.Path(sysconfig.get_paths()["purelib"]) / "f5_tts" / "configs" / "F5TTS_Base.yaml"
           text = cfg.read_text()
           text = text.replace("text_mask_padding: False", "text_mask_padding: True")
           text = text.replace("pe_attn_head: 1", "pe_attn_head: null")
