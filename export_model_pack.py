@@ -301,7 +301,6 @@ def main():
                 "x": long.numpy(),
                 "x_lengths": np.array([long.size(1)], dtype=np.int64),
                 "c": c.numpy(),
-                "cfg": np.array(CFG, dtype=np.float32),
             },
         )
         check("text_part mu_x", mu_torch.numpy(), mu_onnx)
