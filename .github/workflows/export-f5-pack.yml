@@ -1,0 +1,92 @@
+name: Export F5 pack
+
+# Manually run once (Actions tab -> Export F5 pack -> Run workflow) to build
+# f5_model_pack.zip (F5-Myanmar-TTS ONNX, int8 transformer) and publish it
+# as the `f5-pack-v1` GitHub Release asset that the app downloads.
+# Model: freococo/F5-Myanmar-TTS (CC BY-NC 4.0). Export tooling:
+# DakeQQ/F5-TTS-ONNX (Apache-2.0).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU PyTorch and export dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install f5-tts vocos onnx onnxruntime onnxslim huggingface_hub
+
+      - name: Download F5-Myanmar model and Vocos
+        run: |
+          python - <<'PY'
+          from huggingface_hub import hf_hub_download, snapshot_download
+          import shutil, os
+          os.makedirs("f5model", exist_ok=True)
+          for f in ["model.safetensors", "vocab.txt"]:
+              p = hf_hub_download("freococo/F5-Myanmar-TTS", f)
+              shutil.copy(p, f"f5model/{f}")
+          snapshot_download("charactr/vocos-mel-24khz",
+                            local_dir=os.path.expanduser("~/Downloads/vocos-mel-24khz"))
+          PY
+          ls -lh f5model ~/Downloads/vocos-mel-24khz
+
+      - name: Export ONNX (fp32, 16 steps)
+        run: |
+          git clone --depth 1 https://github.com/DakeQQ/F5-TTS-ONNX dakeqq
+          # F5-Myanmar uses v1 arch settings (text_mask_padding true,
+          # pe_attn_head null); exporting as v0 produces noise.
+          python - <<'PY'
+          import f5_tts, pathlib
+          cfg = pathlib.Path(f5_tts.__file__).parent / "configs" / "F5TTS_Base.yaml"
+          text = cfg.read_text()
+          text = text.replace("text_mask_padding: False", "text_mask_padding: True")
+          text = text.replace("pe_attn_head: 1", "pe_attn_head: null")
+          pathlib.Path("f5_myanmar.yaml").write_text(text)
+          PY
+          cd dakeqq/Export_ONNX/F5_TTS
+          python Export_F5.py --model_series v1 \
+            --f5safetensor_path "$GITHUB_WORKSPACE/f5model/model.safetensors" \
+            --vocab_path "$GITHUB_WORKSPACE/f5model/vocab.txt" \
+            --omegacfg_path "$GITHUB_WORKSPACE/f5_myanmar.yaml" \
+            --skip_inference --nfe_step 16
+          ls -lh F5_ONNX
+
+      - name: Quantize transformer to int8 and zip pack
+        run: |
+          python - <<'PY'
+          from onnxruntime.quantization import quantize_dynamic, QuantType
+          quantize_dynamic(
+              "dakeqq/Export_ONNX/F5_TTS/F5_ONNX/F5_Transformer.onnx",
+              "dakeqq/Export_ONNX/F5_TTS/F5_ONNX/F5_Transformer_int8.onnx",
+              weight_type=QuantType.QInt8)
+          PY
+          mkdir -p dist pack
+          cp dakeqq/Export_ONNX/F5_TTS/F5_ONNX/F5_Preprocess.onnx pack/
+          cp dakeqq/Export_ONNX/F5_TTS/F5_ONNX/F5_Transformer_int8.onnx pack/F5_Transformer.onnx
+          cp dakeqq/Export_ONNX/F5_TTS/F5_ONNX/F5_Decode.onnx pack/
+          cp f5model/vocab.txt pack/
+          ls -lh pack
+          cd pack && zip -0 ../dist/f5_model_pack.zip F5_Preprocess.onnx F5_Transformer.onnx F5_Decode.onnx vocab.txt
+          ls -lh ../dist
+
+      - name: Publish to GitHub Release (f5-pack-v1)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view f5-pack-v1 > /dev/null 2>&1; then
+            gh release create f5-pack-v1 \
+              --title "F5 voice clone pack v1" \
+              --notes "F5-Myanmar-TTS (freococo, CC BY-NC 4.0) ONNX pack for CineCut zero-shot voice cloning. The app downloads f5_model_pack.zip from this release; your voice recording stays on your phone only."
+          fi
+          gh release upload f5-pack-v1 dist/f5_model_pack.zip --clobber
