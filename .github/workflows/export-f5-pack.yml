@@ -66,10 +66,13 @@ jobs:
         run: |
           python - <<'PY'
           from onnxruntime.quantization import quantize_dynamic, QuantType
+          # ConvInteger is not implemented in ONNX Runtime Android;
+          # quantize only MatMul/Gemm.
           quantize_dynamic(
               "dakeqq/Export_ONNX/F5_TTS/F5_ONNX/F5_Transformer.onnx",
               "dakeqq/Export_ONNX/F5_TTS/F5_ONNX/F5_Transformer_int8.onnx",
-              weight_type=QuantType.QInt8)
+              weight_type=QuantType.QInt8,
+              op_types_to_quantize=["MatMul", "Gemm"])
           PY
           mkdir -p dist pack
           cp dakeqq/Export_ONNX/F5_TTS/F5_ONNX/F5_Preprocess.onnx pack/
