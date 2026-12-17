@@ -166,8 +166,8 @@ object F5Engine {
                     )
                 )
             )
-            val parts = HashMap<String, ai.onnxruntime.OnnxValue>()
-            pre.outputNames.forEachIndexed { i, name -> parts[name] = preOut[i] }
+            val parts = HashMap<String, OnnxTensor>()
+            pre.outputNames.forEachIndexed { i, name -> parts[name] = preOut[i] as OnnxTensor }
             var noise = parts.getValue("noise")
             for (step in 0 until STEPS) {
                 progress(step + 1, STEPS)
@@ -183,7 +183,7 @@ object F5Engine {
                         )
                     )
                 )
-                noise = traOut[0]
+                noise = traOut[0] as OnnxTensor
             }
             val decOut = dec.run(
                 mapOf(
