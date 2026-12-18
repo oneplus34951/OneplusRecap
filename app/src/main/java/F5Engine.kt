@@ -199,14 +199,18 @@ object F5Engine {
                 for ((i, seg) in segs.withIndex()) {
                     if (cancelled) throw Cancelled()
                     progress(i + 1, segs.size)
+                    val slot = seg.end - seg.start
                     val key = java.security.MessageDigest.getInstance("SHA-256")
-                        .digest("$refKey\n${seg.text}".toByteArray(Charsets.UTF_8))
+                        .digest("$refKey\n$slot\n${seg.text}".toByteArray(Charsets.UTF_8))
                         .joinToString("") { "%02x".format(it) }
                     val cacheFile = File(cacheDir, "$key.wav")
                     val samples = if (cacheFile.length() > 44) {
                         readRefWav(cacheFile)
                     } else {
-                        val generated = session.generate(refSamples, refText, seg.text) { _, _ -> }
+                        val generated = session.generate(
+                            refSamples, refText, seg.text,
+                            targetSeconds = if (slot > 0) slot * 0.95 else null
+                        ) { _, _ -> }
                         writeWav(cacheFile, generated)
                         generated
                     }
@@ -258,6 +262,7 @@ object F5Engine {
             refSamples: FloatArray,
             refText: String,
             genText: String,
+            targetSeconds: Double? = null,
             progress: (Int, Int) -> Unit
         ): FloatArray {
             val ref = if (refText.endsWith(" ")) refText else "$refText "
@@ -265,7 +270,13 @@ object F5Engine {
             val refFrames = refSamples.size / HOP
             val refBytes = ref.toByteArray(Charsets.UTF_8).size.coerceAtLeast(1)
             val genBytes = genText.toByteArray(Charsets.UTF_8).size
-            val duration = refFrames + (refFrames.toDouble() / refBytes * genBytes).toInt()
+            // With a timeline slot, fit the speech into the slot; otherwise
+            // estimate from the reference speaking rate.
+            val duration = if (targetSeconds != null) {
+                refFrames + (targetSeconds * RATE / HOP).toInt()
+            } else {
+                refFrames + (refFrames.toDouble() / refBytes * genBytes).toInt()
+            }
             val preOut = pre.run(
                 mapOf(
                     "audio" to OnnxTensor.createTensor(
