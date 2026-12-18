@@ -138,7 +138,7 @@ object F5Engine {
     ): Double {
         val started = System.nanoTime()
         Session(dir).use { session ->
-            writeWav(out, session.generate(refSamples, refText, genText, progress))
+            writeWav(out, session.generate(refSamples, refText, genText, progress = progress))
         }
         return (System.nanoTime() - started) / 1e9
     }
