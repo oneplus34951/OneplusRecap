@@ -175,7 +175,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         super.onCreate(savedInstanceState)
-        themeDim = prefs.getFloat("theme_dim", 0.55f)
+        themeDim = 0.60f // fixed
         narr = prefs.getInt("narr", 0).coerceIn(0, 11)
         cfgVal = prefs.getFloat("cfg", 3.0f).coerceIn(3.0f, 7.0f)
         themeBitmap = loadThemeBitmap()
@@ -796,17 +796,6 @@ Format:
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
-        topRow.addView(Button(this).apply {
-            text = "🎨"
-            textSize = 11f
-            minHeight = 0
-            minimumHeight = 0
-            minWidth = 0
-            minimumWidth = 0
-            glassBtn(this, 0xFF8E24AA.toInt(), false)
-            setPadding(24, 4, 24, 4)
-            setOnClickListener { pickThemeImage() }
-        })
         listOf("မြန်မာ" to false, "English" to true).forEach { (name, en) ->
             topRow.addView(Button(this).apply {
                 text = name
@@ -2371,26 +2360,6 @@ Format:
             edit.wmPeriod = 30f - it * 0.26f
         }
 
-        // ---------- theme ----------
-        section(layout, "Theme")
-        layout.addView(Button(this).apply {
-            text = t("Theme ပုံ ရွေးမယ် (gallery)", "Choose theme image (gallery)")
-            setOnClickListener { pickThemeImage() }
-        })
-        layout.addView(Button(this).apply {
-            text = t("Theme ပုံ ဖျက်မယ် (မူလအတိုင်း)", "Remove theme image (default)")
-            setOnClickListener {
-                File(filesDir, "theme_bg.jpg").delete()
-                themeBitmap = null
-                applyTheme()
-                status.text = t("Theme ပုံ ဖျက်ပြီးပါပြီ ✅", "Theme image removed ✅")
-            }
-        })
-        addSeek(layout, t("နောက်ခံ အမှောင်", "Background dim"), 90, { (themeDim * 100).toInt() }, { "$it%" }) {
-            themeDim = it / 100f
-            prefs.edit().putFloat("theme_dim", themeDim).apply()
-            applyDim()
-        }
     }
 
     private fun buildPlayRow(): View {
