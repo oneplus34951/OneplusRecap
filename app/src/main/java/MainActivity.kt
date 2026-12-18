@@ -292,7 +292,11 @@ class MainActivity : Activity() {
         val lenLine = if (narr != 0) {
             "Write enough text to fill about 90% of the segment time when read aloud (" + langRates[langIdx()] + "), not much shorter and not longer. Short sentences are better than long ones."
         } else {
-            "Write enough Burmese text to fill about 90% of the segment time when read aloud, not much shorter and not longer. If little is happening, describe the visible details and emotion to fill the time naturally. Short sentences are better than long ones."
+            "IMPORTANT length limit: Burmese is read aloud at about 9 characters per second. " +
+                "The text of each segment must be at most (segment seconds x 9) characters long " +
+                "(for example a 5 second segment = at most 45 characters, a 9 second segment = at most 81 characters). " +
+                "Never exceed this limit; shorter is fine. Write short, simple sentences. " +
+                "If a lot happens, mention only the most important action."
         }
         val sample = if (narr != 0) langSamples[langIdx()] else "မြန်မာစာသား"
         return """$intro
