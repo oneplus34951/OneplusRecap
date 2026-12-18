@@ -95,6 +95,7 @@ class MainActivity : Activity() {
     private val recordPermCode = 1011
     private var recorder: VoiceRecorder? = null
     private var f5RecordMode = false
+    private var naraVoice = "" // "" = F5 clone, else a Nara voice id
     private var f5RecordBtn: Button? = null
     private var recordBtn: Button? = null
     private lateinit var bgImage: ImageView
@@ -178,6 +179,7 @@ class MainActivity : Activity() {
         themeDim = 0.60f // fixed
         narr = prefs.getInt("narr", 0).coerceIn(0, 11)
         cfgVal = prefs.getFloat("cfg", 3.0f).coerceIn(3.0f, 7.0f)
+        naraVoice = prefs.getString("nara_voice", "") ?: ""
         themeBitmap = loadThemeBitmap()
         isEn = prefs.getString("lang", "my") == "en"
         EditState.en = isEn
@@ -385,7 +387,8 @@ Format:
             v.minimumHeight = dp(36)
         } else if (v is TextView) {
             // စာတန်းတွေ အားလုံး အဖြူရောင် + အရိပ်နဲ့ နောက်ခံပုံပေါ်မှာ ထင်ရှားအောင်
-            v.setTextColor(Color.WHITE)
+            // (tag "keep" = ကိုယ်ပိုင်အရောင် ထားမယ်၊ ဥပမာ Nara credit စာသား)
+            if (v.tag != "keep") v.setTextColor(Color.WHITE)
             v.setShadowLayer(6f, 0f, 2f, 0xFF000000.toInt())
         } else if (v is ViewGroup) {
             if (v is Spinner) {
@@ -609,8 +612,54 @@ Format:
             text = t("အသံထုတ်တာ ရပ်မယ်", "Stop generating voice")
             setOnClickListener {
                 F5Engine.cancelled = true
+                NaraEngine.cancelled = true
                 status.text = t("ရပ်နေပါတယ်... ပြီးပြီးသား အပိုင်းတွေ သိမ်းထားပါတယ်",
                     "Stopping... finished parts are kept")
+            }
+        }
+        // ---------- Nara Mini v1 voices ----------
+        val naraLabel = label(t("━━ Nara အသံများ ━━", "━━ Nara voices ━━"))
+        val naraCredit = TextView(this).apply {
+            text = "Nara mini version 1 ကိုအခမဲ့ပေးသုံးတဲ့ Yee Nyuun ကို Credit ပေးပါတယ်"
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(0xFFFFC107.toInt())
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            tag = "keep"
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(0x66000000)
+                setStroke(dp(2), 0xFFFFC107.toInt())
+            }
+        }
+        val naraEngineLabel = label(t("Narration အသံ ရွေးမယ်", "Choose narration voice"))
+        val naraNames = listOf(t("F5 ကိုယ့်အသံ Clone", "F5 my voice clone")) +
+            NaraEngine.VOICES.map { "Nara — " + it.nameMy }
+        val naraSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, naraNames
+            )
+            setSelection(
+                (NaraEngine.VOICES.indexOfFirst { it.id == naraVoice } + 1).coerceIn(0, naraNames.size - 1)
+            )
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    naraVoice = if (pos == 0) "" else NaraEngine.VOICES[pos - 1].id
+                    prefs.edit().putString("nara_voice", naraVoice).apply()
+                    speakBtn.text = speakLabel()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        }
+        val naraVoiceBtns = NaraEngine.VOICES.map { voice ->
+            Button(this).apply {
+                text = naraVoiceBtnText(voice)
+                setOnClickListener {
+                    if (NaraEngine.isInstalled(naraDir(voice.id))) naraPreview(voice)
+                    else downloadNaraVoice(voice, this)
+                }
             }
         }
         val srtBtn = Button(this).apply {
@@ -738,6 +787,12 @@ Format:
         layout.addView(f5DownloadBtn)
         layout.addView(f5Script)
         layout.addView(rowOf(f5RecBtn, f5PreviewBtn))
+        layout.addView(naraLabel)
+        layout.addView(naraCredit)
+        layout.addView(naraEngineLabel)
+        layout.addView(naraSpinner)
+        layout.addView(rowOf(naraVoiceBtns[0], naraVoiceBtns[1]))
+        layout.addView(rowOf(naraVoiceBtns[2], naraVoiceBtns[3]))
         layout.addView(speedLabel)
         layout.addView(speedBar)
         layout.addView(voiceLabel)
@@ -1477,7 +1532,10 @@ Format:
         File(filesDir, "recap_spans.json").writeText(js.toString())
     }
 
-    private fun speakLabel() = if (narr == 0) t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
+    private fun speakLabel() = if (narr == 0 && naraVoice.isNotEmpty()) {
+        val name = NaraEngine.VOICES.firstOrNull { it.id == naraVoice }?.nameMy ?: naraVoice
+        t("Nara $name နဲ့ ဖတ်မယ်", "Read with Nara $name")
+    } else if (narr == 0) t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
     else t(langNames[langIdx()] + " နဲ့ ဖတ်မယ်", "Read in " + langNames[langIdx()])
 
     private fun speakEnglish() {
@@ -1533,6 +1591,110 @@ Format:
         }
     }
 
+    private fun naraDir(voiceId: String) = NaraEngine.voiceDir(filesDir, voiceId)
+
+    private fun naraVoiceBtnText(voice: NaraEngine.Voice): String =
+        if (NaraEngine.isInstalled(naraDir(voice.id))) {
+            t("${voice.nameMy} စမ်းနားထောင်မယ် ▶", "Preview ${voice.nameEn} ▶")
+        } else {
+            t("${voice.nameMy} download (~190 MB)", "Download ${voice.nameEn} (~190 MB)")
+        }
+
+    private fun downloadNaraVoice(voice: NaraEngine.Voice, btn: Button) {
+        NaraEngine.cancelled = false
+        runJob(t(
+            "Nara ${voice.nameMy} download လုပ်နေသည်...",
+            "Downloading Nara ${voice.nameEn}..."
+        )) {
+            try {
+                NaraEngine.downloadVoice(filesDir, voice.id, naraDir(voice.id)) { downloaded, total ->
+                    val percent = if (total > 0) downloaded * 100 / total else 0
+                    val mb = downloaded / (1024 * 1024)
+                    runOnUiThread {
+                        status.text = t(
+                            "Nara ${voice.nameMy} download လုပ်နေသည်... $percent% ($mb MB)",
+                            "Downloading Nara ${voice.nameEn}... $percent% ($mb MB)"
+                        )
+                    }
+                }
+                runOnUiThread { btn.text = naraVoiceBtnText(voice) }
+                t(
+                    "Nara ${voice.nameMy} download ပြီးပါပြီ ✅ အပေါ်မှာ Nara ${voice.nameMy} ကို ရွေးပြီး ဖတ်လို့ရပါပြီ",
+                    "Nara ${voice.nameEn} downloaded ✅ Select it above to narrate with it"
+                )
+            } catch (e: NaraEngine.Cancelled) {
+                t("Download ရပ်လိုက်ပါပြီ", "Download stopped")
+            }
+        }
+    }
+
+    private fun naraPreview(voice: NaraEngine.Voice) {
+        stopPlayer()
+        runJob(t(
+            "Nara ${voice.nameMy} စမ်းအသံ ထုတ်နေသည်...",
+            "Generating Nara ${voice.nameEn} preview..."
+        )) {
+            val out = File(filesDir, "nara_preview.wav")
+            val seconds = NaraEngine.synthesize(
+                naraDir(voice.id),
+                "မင်္ဂလာပါ။ ဒီနေ့တော့ ရွာလေးတစ်ရွာမှာ နေထိုင်တဲ့ လူငယ်လေးတစ်ယောက်ရဲ့ " +
+                    "အကြောင်းကို ပြောပြသွားမှာ ဖြစ်ပါတယ်။",
+                out
+            )
+            runOnUiThread { playFile(out) }
+            t(
+                "Nara ${voice.nameMy} စမ်းအသံ ပြီးပါပြီ ✅ ကြာချိန် ${"%.1f".format(seconds)} စက္ကန့် — နားထောင်ကြည့်ပါ",
+                "Nara ${voice.nameEn} preview done ✅ took ${"%.1f".format(seconds)} s — listen to it"
+            )
+        }
+    }
+
+    /** Narration in a Nara preset voice, segment by segment. */
+    private fun speakNara(voice: NaraEngine.Voice) {
+        prefs.edit().putString("input", cleanInput()).apply()
+        stopPlayer()
+        val text = textToRead()
+        val now = speed
+        val voiceRate = voiceSpeed
+        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
+            ?: listOf(Seg(0.0, 0.0, text))
+        NaraEngine.cancelled = false
+        runJob(t(
+            "Nara ${voice.nameMy} အသံ ထုတ်နေသည်...",
+            "Generating Nara ${voice.nameEn} voice..."
+        )) {
+            val began = System.currentTimeMillis()
+            try {
+                val spans = NaraEngine.synthesizeTimeline(
+                    naraDir(voice.id), segs, audioFile(), voiceRate
+                ) { i, n ->
+                    runOnUiThread {
+                        status.text = t(
+                            "Nara ${voice.nameMy} အသံ ထုတ်နေသည်... အပိုင်း $i/$n",
+                            "Generating Nara ${voice.nameEn} voice... part $i/$n"
+                        )
+                    }
+                }
+                if (segments() != null) {
+                    File(filesDir, "recap.srt").writeText(toSrt(spans))
+                    writeSpans(spans, segs, now)
+                    srcSpans = null
+                    getSharedPreferences("recap", 0).edit().putFloat("speed", now.toFloat()).apply()
+                } else {
+                    File(filesDir, "recap.srt").delete()
+                    File(filesDir, "recap_spans.json").delete()
+                    getSharedPreferences("recap", 0).edit().putFloat("speed", 1f).apply()
+                }
+                t(
+                    "Nara ${voice.nameMy} အသံ ပြီးပါပြီ ✅ (${(System.currentTimeMillis() - began) / 1000} စက္ကန့်)",
+                    "Nara ${voice.nameEn} voice done ✅ (${(System.currentTimeMillis() - began) / 1000} s)"
+                )
+            } catch (e: NaraEngine.Cancelled) {
+                t("ရပ်လိုက်ပါပြီ", "Stopped")
+            }
+        }
+    }
+
     /** Narration in the F5 cloned voice, segment by segment with resume cache. */
     private fun speakF5() {
         prefs.edit().putString("input", cleanInput()).apply()
@@ -1578,6 +1740,20 @@ Format:
         if (narr != 0) {
             speakEnglish()
             return
+        }
+        if (naraVoice.isNotEmpty()) {
+            val voice = NaraEngine.VOICES.firstOrNull { it.id == naraVoice }
+            if (voice != null) {
+                if (NaraEngine.isInstalled(naraDir(voice.id))) {
+                    speakNara(voice)
+                } else {
+                    status.text = t(
+                        "Nara ${voice.nameMy} အသံကို အရင် download လုပ်ပါ (~190 MB)",
+                        "Download the Nara ${voice.nameEn} voice first (~190 MB)"
+                    )
+                }
+                return
+            }
         }
         if (F5Engine.isInstalled(f5Dir()) && f5RefFile().exists()) {
             speakF5()
