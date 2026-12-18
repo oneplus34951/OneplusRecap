@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.me.recap"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.me.recap"
