@@ -272,10 +272,13 @@ object F5Engine {
             val genBytes = genText.toByteArray(Charsets.UTF_8).size
             // With a timeline slot, fit the speech into the slot; otherwise
             // estimate from the reference speaking rate.
+            val natural = refFrames + (refFrames.toDouble() / refBytes * genBytes).toInt()
             val duration = if (targetSeconds != null) {
-                refFrames + (targetSeconds * RATE / HOP).toInt()
+                // Fit into the slot, but never stretch short text to fill it:
+                // stretched speech sounds slow and child-like.
+                minOf(natural, refFrames + (targetSeconds * RATE / HOP).toInt())
             } else {
-                refFrames + (refFrames.toDouble() / refBytes * genBytes).toInt()
+                natural
             }
             val preOut = pre.run(
                 mapOf(

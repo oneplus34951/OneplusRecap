@@ -338,7 +338,7 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         val f = frame
         val srcAr = if (f != null && f.height > 0) f.width.toFloat() / f.height else 16f / 9f
         val ar = 1f / edit.outAspect(srcAr)
-        val maxH = resources.displayMetrics.heightPixels * 0.36f
+        val maxH = resources.displayMetrics.heightPixels * 0.28f
         var w = maxW
         var h = w * ar
         if (h > maxH) {

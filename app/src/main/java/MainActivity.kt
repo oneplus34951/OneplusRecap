@@ -477,12 +477,12 @@ Format:
                 if (hasFocus) {
                     v.postDelayed({
                         v.requestRectangleOnScreen(
-                            android.graphics.Rect(0, 0, v.width, v.height + dp(160)), false
+                            android.graphics.Rect(0, 0, v.width, v.height + dp(340)), false
                         )
-                    }, 350)
+                    }, 450)
                 }
             }
-            minLines = 6
+            minLines = 4
             gravity = Gravity.TOP
         }
         val parseBtn = Button(this).apply {
@@ -2941,7 +2941,7 @@ Format:
                 if (hasFocus) {
                     v.postDelayed({
                         v.requestRectangleOnScreen(
-                            android.graphics.Rect(0, 0, v.width, v.height + dp(160)), false
+                            android.graphics.Rect(0, 0, v.width, v.height + dp(340)), false
                         )
                     }, 350)
                 }
