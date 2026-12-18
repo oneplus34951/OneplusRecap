@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.ColorMatrix
 import android.graphics.SweepGradient
+import android.graphics.Matrix
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrixColorFilter
@@ -138,21 +139,41 @@ object SubRender {
         Color.rgb(191, 64, 255), Color.rgb(255, 255, 51)
     )
 
-    fun drawBorder(c: Canvas, w: Int, h: Int, e: EditState) {
+    fun drawBorder(c: Canvas, w: Int, h: Int, e: EditState, t: Double = 0.0) {
         val style = e.borderStyle
         if (style <= 0) return
-        val t = minOf(w, h) * floatArrayOf(0.008f, 0.018f, 0.035f)[e.borderSize.coerceIn(0, 2)]
+        var t2 = minOf(w, h) * floatArrayOf(0.008f, 0.018f, 0.035f)[e.borderSize.coerceIn(0, 2)]
+        var alpha = 255
+        var inset = 0f
+        when (e.borderFx) {
+            1 -> { // overall blink
+                if ((t % 1.0) > 0.62) return
+            }
+            2 -> { // overall pulse
+                val k = (0.5 + 0.5 * kotlin.math.sin(t * 2 * Math.PI * 1.2)).toFloat()
+                t2 *= 0.65f + 0.7f * k
+                alpha = (140 + 115 * k).toInt()
+            }
+            3 -> { // overall squishing: frame breathes in/out
+                val k = (0.5 + 0.5 * kotlin.math.sin(t * 2 * Math.PI * 0.9)).toFloat()
+                inset = minOf(w, h) * 0.02f * k
+                t2 *= 1f + 0.5f * k
+            }
+        }
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.style = Paint.Style.STROKE
+        p.alpha = alpha
+        val rect = RectF(inset + t2 / 2, inset + t2 / 2, w - inset - t2 / 2, h - inset - t2 / 2)
         when {
             style in 1..9 -> {
-                p.strokeWidth = t
+                p.strokeWidth = t2
                 p.color = BORDER_COLORS[style]
-                c.drawRect(RectF(t / 2, t / 2, w - t / 2, h - t / 2), p)
+                p.alpha = alpha
+                c.drawRect(rect, p)
             }
             style == 10 -> {
-                p.strokeWidth = t
-                p.shader = SweepGradient(
+                p.strokeWidth = t2
+                val grad = SweepGradient(
                     w / 2f, h / 2f,
                     intArrayOf(
                         Color.RED, Color.rgb(255, 152, 0), Color.YELLOW, Color.GREEN,
@@ -160,25 +181,99 @@ object SubRender {
                     ),
                     null
                 )
-                c.drawRect(RectF(t / 2, t / 2, w - t / 2, h - t / 2), p)
+                if (e.borderFx == 4) { // rainbow running around the perimeter
+                    val m = Matrix()
+                    m.setRotate(((t * 120.0) % 360.0).toFloat(), w / 2f, h / 2f)
+                    grad.setLocalMatrix(m)
+                }
+                p.shader = grad
+                p.alpha = alpha
+                c.drawRect(rect, p)
             }
             else -> {
                 val col = NEON_COLORS[(style - 11).coerceIn(0, 4)]
-                val inset = t * 1.3f
-                val r = RectF(inset, inset, w - inset, h - inset)
+                val ni = inset + t2 * 1.3f
+                val r = RectF(ni, ni, w - ni, h - ni)
                 p.color = col
-                p.strokeWidth = t * 1.6f
-                p.maskFilter = BlurMaskFilter(t * 1.2f, BlurMaskFilter.Blur.NORMAL)
+                p.alpha = alpha
+                p.strokeWidth = t2 * 1.6f
+                p.maskFilter = BlurMaskFilter(t2 * 1.2f, BlurMaskFilter.Blur.NORMAL)
                 c.drawRect(r, p)
                 val core = Paint(Paint.ANTI_ALIAS_FLAG)
                 core.style = Paint.Style.STROKE
-                core.strokeWidth = t * 0.5f
+                core.strokeWidth = t2 * 0.5f
+                core.alpha = alpha
                 core.color = Color.rgb(
                     (Color.red(col) + 255) / 2, (Color.green(col) + 255) / 2, (Color.blue(col) + 255) / 2
                 )
                 c.drawRect(r, core)
             }
         }
+    }
+
+    /** Scrolling text running right-to-left. */
+    fun drawMarquee(c: Canvas, w: Int, h: Int, e: EditState, t: Double) {
+        val text = e.mqText.trim()
+        if (text.isEmpty()) return
+        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        tp.textSize = w * 0.05f
+        tp.typeface = e.mqTypeface ?: Typeface.DEFAULT
+        tp.color = e.mqColor
+        val textW = tp.measureText(text)
+        val stripH = tp.textSize * 1.55f
+        val cy = when (e.mqPos) {
+            0 -> stripH / 2 + h * 0.01f
+            1 -> h / 2f
+            else -> h - stripH / 2 - h * 0.01f
+        }
+        if (e.mqBgAlpha > 0.01f) {
+            val bp = Paint()
+            bp.color = e.mqBgColor
+            bp.alpha = (e.mqBgAlpha * 255).toInt().coerceIn(0, 255)
+            c.drawRect(RectF(0f, cy - stripH / 2, w.toFloat(), cy + stripH / 2), bp)
+        }
+        val cycle = w + textW
+        val travelled = (t * e.mqSpeed.toDouble() * w) % cycle
+        val x = (w - travelled).toFloat()
+        val baseline = cy - (tp.descent() + tp.ascent()) / 2
+        val op = TextPaint(tp)
+        op.style = Paint.Style.STROKE
+        op.strokeWidth = tp.textSize * 0.14f
+        op.strokeJoin = Paint.Join.ROUND
+        op.color = e.mqOutlineColor
+        c.drawText(text, x, baseline, op)
+        c.drawText(text, x, baseline, tp)
+    }
+
+    /** Camcorder REC overlay: corners, blinking red dot + REC. */
+    fun drawRec(c: Canvas, w: Int, h: Int, t: Double) {
+        val m = minOf(w, h) * 0.045f
+        val len = minOf(w, h) * 0.09f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = maxOf(2f, minOf(w, h) * 0.006f)
+        p.color = Color.WHITE
+        p.alpha = 220
+        val corners = arrayOf(
+            floatArrayOf(m, m, 1f, 1f), floatArrayOf(w - m, m, -1f, 1f),
+            floatArrayOf(m, h - m, 1f, -1f), floatArrayOf(w - m, h - m, -1f, -1f)
+        )
+        for (cn in corners) {
+            c.drawLine(cn[0], cn[1], cn[0] + cn[2] * len, cn[1], p)
+            c.drawLine(cn[0], cn[1], cn[0], cn[1] + cn[3] * len, p)
+        }
+        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        tp.textSize = minOf(w, h) * 0.045f
+        tp.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        tp.color = Color.WHITE
+        val dotR = tp.textSize * 0.32f
+        val baseY = m + tp.textSize
+        if ((t % 1.2) < 0.8) {
+            val dp2 = Paint(Paint.ANTI_ALIAS_FLAG)
+            dp2.color = Color.RED
+            c.drawCircle(m + dotR + 2f, baseY - tp.textSize * 0.35f, dotR, dp2)
+        }
+        c.drawText("REC", m + dotR * 2 + tp.textSize * 0.35f, baseY, tp)
     }
 
     private fun wmMeasure(w: Int, h: Int, e: EditState, t: Double, animate: Boolean, tf: Typeface?): Info? {
@@ -238,10 +333,12 @@ object SubRender {
     }
 
     fun drawAll(c: Canvas, w: Int, h: Int, text: String?, st: SubStyle, e: EditState, t: Double, animate: Boolean) {
-        drawBorder(c, w, h, e)
+        drawBorder(c, w, h, e, t)
         drawLogo(c, w, h, e)
         drawWatermark(c, w, h, e, t, animate, st.typeface)
         if (text != null) drawOn(c, w, h, text, st)
+        drawMarquee(c, w, h, e, t)
+        if (e.fxEffect == 8) drawRec(c, w, h, t)
     }
 
     fun render(w: Int, h: Int, text: String?, st: SubStyle, e: EditState): Bitmap {
@@ -260,9 +357,12 @@ class SubOverlay(
     private val edit: EditState,
     private val timeScale: Double
 ) : BitmapOverlay() {
-    private val animated = edit.wmText.isNotBlank() && edit.wmMode != 0
+    private val animated = (edit.wmText.isNotBlank() && edit.wmMode != 0) ||
+        (edit.borderStyle != 0 && edit.borderFx != 0) ||
+        edit.mqText.isNotBlank() || edit.fxEffect == 8
     private val gap: Bitmap =
-        if (edit.logo != null || edit.borderStyle != 0 || edit.wmText.isNotBlank()) {
+        if (edit.logo != null || edit.borderStyle != 0 || edit.wmText.isNotBlank() ||
+            edit.mqText.isNotBlank() || edit.fxEffect == 8) {
             SubRender.render(w, h, null, style, edit)
         } else {
             Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
@@ -405,6 +505,13 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
 
     private fun drawBorderCached(canvas: Canvas) {
         if (edit.borderStyle == 0 || width <= 0) return
+        if (edit.borderFx != 0) {
+            SubRender.drawBorder(
+                canvas, width, height, edit,
+                (SystemClock.uptimeMillis() - t0) / 1000.0
+            )
+            return
+        }
         val key = "$width,$height,${edit.borderStyle},${edit.borderSize}"
         if (key != borderKey || borderBmp == null) {
             val bb = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -424,7 +531,13 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
             canvas.drawRect(0f, 0f, vw, vh, bgPaint)
         } else {
             val fp = Paint(Paint.FILTER_BITMAP_FLAG)
-            fp.colorFilter = ColorMatrixColorFilter(Filters.colorMatrix(edit.filter))
+            // preview approximation for the shader effects (export uses the real shader)
+            val fxIdx = when (edit.fxEffect) {
+                1, 2 -> 1 // glow/HDR ~ vivid
+                3 -> 3 // light ~ warm
+                else -> edit.filter
+            }
+            fp.colorFilter = ColorMatrixColorFilter(Filters.colorMatrix(fxIdx))
             canvas.drawBitmap(b, 0f, 0f, fp)
             val bl = blurred
             if (edit.blurOn && bl != null) {
@@ -448,12 +561,15 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         }
         drawBorderCached(canvas)
         SubRender.drawLogo(canvas, width, height, edit)
+        val tSec = (SystemClock.uptimeMillis() - t0) / 1000.0
         val animated = edit.wmText.isNotBlank() && edit.wmMode != 0 && !dragging
-        SubRender.drawWatermark(
-            canvas, width, height, edit, (SystemClock.uptimeMillis() - t0) / 1000.0, animated, style.typeface
-        )
-        if (animated) postInvalidateOnAnimation()
+        SubRender.drawWatermark(canvas, width, height, edit, tSec, animated, style.typeface)
         SubRender.drawOn(canvas, width, height, sample, style)
+        SubRender.drawMarquee(canvas, width, height, edit, tSec)
+        if (edit.fxEffect == 8) SubRender.drawRec(canvas, width, height, tSec)
+        if (animated || (edit.borderStyle != 0 && edit.borderFx != 0) ||
+            edit.mqText.isNotBlank() || edit.fxEffect == 8
+        ) postInvalidateOnAnimation()
     }
 
     private fun blurRect(): RectF {

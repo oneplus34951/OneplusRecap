@@ -93,6 +93,7 @@ class MainActivity : Activity() {
     private val themeCode = 1009
     private val voiceCode = 1010
     private val recordPermCode = 1011
+    private val f5VoiceCode = 1012
     private var recorder: VoiceRecorder? = null
     private var f5RecordMode = false
     private var naraVoice = "" // "" = F5 clone, else a Nara voice id
@@ -162,7 +163,7 @@ class MainActivity : Activity() {
         "about 3 to 4 Vietnamese syllable-words per second"
     )
     private fun langIdx() = (narr - 1).coerceIn(0, enLocales.size - 1)
-    private val sectionViews = arrayOfNulls<View>(9)
+    private val sectionViews = arrayOfNulls<View>(16)
     private lateinit var scroll: ScrollView
     private fun t(my: String, en: String): String = if (isEn) en else my
     private lateinit var seekBar: SeekBar
@@ -279,9 +280,9 @@ class MainActivity : Activity() {
         } else {
             "You are a video recap narrator. Watch this video and listen carefully to its audio."
         }
-        val names = listOf("", "Chinese", "English", "Thai", "Korean", "Hindi", "Tamil", "Bengali")
+        val names = listOf("", "Chinese", "English", "Thai", "Korean", "Hindi", "Tamil", "Bengali", "Japanese")
         val langLine = if (lang == 0) {
-            "The spoken language may be Chinese, English, Thai, Korean, Hindi, Tamil or Bengali (it may change during the video). Detect it automatically."
+            "The spoken language may be Chinese, English, Thai, Korean, Hindi, Tamil, Bengali or Japanese (it may change during the video). Detect it automatically."
         } else {
             "The spoken language is mainly " + names[lang] + " (other languages may appear briefly)."
         }
@@ -294,11 +295,7 @@ class MainActivity : Activity() {
         val lenLine = if (narr != 0) {
             "Write enough text to fill about 90% of the segment time when read aloud (" + langRates[langIdx()] + "), not much shorter and not longer. Short sentences are better than long ones."
         } else {
-            "IMPORTANT length limit: Burmese is read aloud at about 9 characters per second. " +
-                "The text of each segment must be at most (segment seconds x 9) characters long " +
-                "(for example a 5 second segment = at most 45 characters, a 9 second segment = at most 81 characters). " +
-                "Never exceed this limit; shorter is fine. Write short, simple sentences. " +
-                "If a lot happens, mention only the most important action."
+            "Write enough Burmese text to fill about 90% of the segment time when read aloud, not much shorter and not longer. If little is happening, describe the visible details and emotion to fill the time naturally. Short sentences are better than long ones."
         }
         val sample = if (narr != 0) langSamples[langIdx()] else "မြန်မာစာသား"
         return """$intro
@@ -488,10 +485,6 @@ Format:
             minLines = 4
             gravity = Gravity.TOP
         }
-        val parseBtn = Button(this).apply {
-            text = t("JSON စစ်မယ်", "Check JSON")
-            setOnClickListener { parseJson() }
-        }
         val modelBtn = Button(this).apply {
             text = t("Model zip ရွေးမယ်", "Choose model zip")
             setOnClickListener { pickModel() }
@@ -546,8 +539,8 @@ Format:
         }
         f5RecordBtn = f5RecBtn
         val f5PreviewBtn = Button(this).apply {
-            text = t("F5 စမ်းအသံ ထုတ်မယ် (speed test)", "Generate F5 preview (speed test)")
-            setOnClickListener { f5Preview() }
+            text = t("ကိုယ့်အသံဖိုင်တင်မယ်", "Upload my voice file")
+            setOnClickListener { pickF5VoiceFile() }
         }
         val speedLabel = TextView(this).apply {
             text = t(t("မြန်နှုန်း ${Math.round(speed * 10) / 10.0}x", "Speed ${Math.round(speed * 10) / 10.0}x"), "Speed ${Math.round(speed * 10) / 10.0}x")
@@ -560,24 +553,6 @@ Format:
                 override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
                     speed = 1.0 + p * 0.1
                     speedLabel.text = t("မြန်နှုန်း ${Math.round(speed * 10) / 10.0}x", "Speed ${Math.round(speed * 10) / 10.0}x")
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar?) {}
-
-                override fun onStopTrackingTouch(bar: SeekBar?) {}
-            })
-        }
-        val voiceLabel = TextView(this).apply {
-            text = t(t("အသံမြန်နှုန်း ${Math.round(voiceSpeed * 10) / 10.0}x", "Voice speed ${Math.round(voiceSpeed * 10) / 10.0}x"), "Voice speed ${Math.round(voiceSpeed * 10) / 10.0}x")
-            textSize = 16f
-        }
-        val voiceBar = SeekBar(this).apply {
-            max = 13
-            progress = Math.round((voiceSpeed - 0.7) / 0.1).toInt().coerceIn(0, 13)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
-                    voiceSpeed = 0.7 + p * 0.1
-                    voiceLabel.text = t("အသံမြန်နှုန်း ${Math.round(voiceSpeed * 10) / 10.0}x", "Voice speed ${Math.round(voiceSpeed * 10) / 10.0}x")
                 }
 
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
@@ -607,15 +582,6 @@ Format:
         val speakBtn = Button(this).apply {
             text = t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
             setOnClickListener { speak() }
-        }
-        val cancelVoiceBtn = Button(this).apply {
-            text = t("အသံထုတ်တာ ရပ်မယ်", "Stop generating voice")
-            setOnClickListener {
-                F5Engine.cancelled = true
-                NaraEngine.cancelled = true
-                status.text = t("ရပ်နေပါတယ်... ပြီးပြီးသား အပိုင်းတွေ သိမ်းထားပါတယ်",
-                    "Stopping... finished parts are kept")
-            }
         }
         // ---------- Nara Mini v1 voices ----------
         val naraLabel = label(t("━━ Nara အသံများ ━━", "━━ Nara voices ━━"))
@@ -662,38 +628,12 @@ Format:
                 }
             }
         }
-        val srtBtn = Button(this).apply {
-            text = t("SRT သိမ်းမယ်", "Save SRT")
-            setOnClickListener { saveSrt() }
-        }
         val clearJsonBtn = Button(this).apply {
             text = t("JSON ဖျက်မယ်", "Clear JSON")
             setOnClickListener { clearJson() }
         }
-        val srtAddBtn = Button(this).apply {
-            text = t("SRT ထည့်မယ်", "Add SRT")
-            setOnClickListener {
-                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                }
-                startActivityForResult(i, srtImportCode)
-            }
-        }
-        val srtDelBtn = Button(this).apply {
-            text = t("SRT ဖျက်မယ်", "Delete SRT")
-            setOnClickListener { deleteSrt() }
-        }
-        val listenBtn = Button(this).apply {
-            text = t("နားထောင်မယ် / ရပ်မယ်", "Listen / Stop")
-            setOnClickListener { togglePlay() }
-        }
-        val saveBtn = Button(this).apply {
-            text = t("အသံဖိုင် သိမ်းမယ်", "Save audio file")
-            setOnClickListener { saveAudio() }
-        }
         val mergeBtn = Button(this).apply {
-            text = t("ဗီဒီယိုနဲ့ ပေါင်းမယ် (စာတန်း၊ blur၊ logo၊ border) အကုန်ပါ", "Merge with video (subtitles, blur, logo, border, everything)")
+            text = t("ဗီဒီယိုပေါင်းမယ် Fairuse မသုံးထား", "Merge video (without Fairuse)")
             glassBtn(this, 0xFFE53935.toInt())
             setOnClickListener { burnVideo() }
         }
@@ -749,7 +689,7 @@ Format:
         val promptLangs = listOf(
             t("အလိုအလျောက် သိမယ် (အကုန်)", "Auto detect (all)"),
             "Chinese (中文)", "English", "Thai (ไทย)", "Korean (한국어)",
-            "Hindi (हिन्दी)", "Tamil (தமிழ்)", "Bengali (বাংলা)"
+            "Hindi (हिन्दी)", "Tamil (தமிழ்)", "Bengali (বাংলা)", "Japanese (日本語)"
         )
         layout.addView(Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, promptLangs)
@@ -782,38 +722,30 @@ Format:
             setOnClickListener { pasteJsonFromClipboard() }
         })
         layout.addView(input)
-        layout.addView(rowOf(parseBtn, clearJsonBtn))
+        layout.addView(clearJsonBtn)
+        sectionViews[10] = f5Label
         layout.addView(f5Label)
         layout.addView(f5DownloadBtn)
         layout.addView(f5Script)
         layout.addView(rowOf(f5RecBtn, f5PreviewBtn))
+        sectionViews[11] = naraLabel
         layout.addView(naraLabel)
         layout.addView(naraCredit)
+        sectionViews[9] = naraEngineLabel
         layout.addView(naraEngineLabel)
         layout.addView(naraSpinner)
         layout.addView(rowOf(naraVoiceBtns[0], naraVoiceBtns[1]))
         layout.addView(rowOf(naraVoiceBtns[2], naraVoiceBtns[3]))
         layout.addView(speedLabel)
-        layout.addView(speedBar)
-        layout.addView(voiceLabel)
-        layout.addView(voiceBar)
-        layout.addView(rowOf(speakBtn, cancelVoiceBtn))
-        layout.addView(listenBtn)
-        layout.addView(saveBtn)
-        layout.addView(rowOf(srtAddBtn, srtBtn, srtDelBtn))
+        layout.addView(seekRow(speedBar))
+        layout.addView(speakBtn)
         layout.addView(mergeBtn)
         layout.addView(Button(this).apply {
-            text = t("Save (ပထမဗီဒီယို → Gallery)", "Save (first video → Gallery)")
+            text = t("Save (Fairuse မသုံးထားတဲ့ဗီဒီယို ➡️ Save to Gallery", "Save (video without Fairuse ➡️ Save to Gallery)")
             setOnClickListener { saveVideoFile(File(filesDir, "recap.mp4"), "recap_") }
         })
-        layout.addView(label("━━ Fairuse ━━"))
-        layout.addView(TextView(this).apply {
-            text = t(
-                "Scene 1: ရုပ်အရှင် ၃.၅s → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၂.၅s → fade။ Scene 2: နောက်ပြကွက် slow motion ၃s → နောက်ဆုံးပုံ ၂.၅s → fade။ Scene 3: နောက်ပြကွက် Flip → နောက်ဆုံးပုံ ဖြည်းဖြည်း zoom ၂.၅s → fade။ Narration နဲ့ scene ကိုက်အောင် ပြကွက်တိုင်းကို အဲဒီအချိန် scene က စပြပါတယ်။ Logo၊ စာတန်း၊ border က zoom မလိုက်ဘဲ နေရာမှာ ကျန်ပါတယ်",
-                "Scene 1: live 3.5s → last frame slow zoom 2.5s → fade. Scene 2: next scene slow motion 3s → last frame 2.5s → fade. Scene 3: next scene flipped → last frame slow zoom 2.5s → fade. Each scene starts at the moment the narration describes, so voice and picture match. Logo, subtitles and border stay in place"
-            )
-            textSize = 13f
-        })
+        sectionViews[12] = label("━━ Fairuse ━━")
+        layout.addView(sectionViews[12])
         layout.addView(CheckBox(this).apply {
             text = t("Fade out သုံးမယ် (ပြကွက်အဆုံးမှာ)", "Use fade out (at the end of each scene)")
             isChecked = fuFadeOn
@@ -1352,6 +1284,19 @@ Format:
                 "F5 စမ်းအသံ ထုတ်ကြည့်ပါ",
             "F5 voice saved ✅ — now generate the F5 preview"
         )
+    }
+
+    /** Upload an own voice file as the F5 reference (script text is assumed). */
+    private fun pickF5VoiceFile() {
+        if (busy) {
+            status.text = t("အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ", "Busy, please wait")
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+        }
+        startActivityForResult(intent, f5VoiceCode)
     }
 
     private fun f5Preview() {
@@ -1942,6 +1887,17 @@ Format:
         edit.logoCy = p.getFloat("e_lcy", 0.1f)
         edit.logoSize = p.getFloat("e_lsize", 0.15f)
         edit.logoAlpha = p.getFloat("e_lalpha", 1f)
+        edit.borderFx = p.getInt("e_border_fx", 0)
+        edit.fxEffect = p.getInt("e_fx", 0)
+        edit.mqText = p.getString("e_mq_text", "") ?: ""
+        edit.mqPos = p.getInt("e_mq_pos", 2)
+        edit.mqFont = p.getString("e_mq_font", "") ?: ""
+        edit.mqTypeface = loadFont(edit.mqFont)
+        edit.mqColor = p.getInt("e_mq_color", Color.WHITE)
+        edit.mqOutlineColor = p.getInt("e_mq_ocolor", Color.BLACK)
+        edit.mqBgColor = p.getInt("e_mq_bg", Color.BLACK)
+        edit.mqBgAlpha = p.getFloat("e_mq_bga", 0.5f)
+        edit.mqSpeed = p.getFloat("e_mq_speed", 0.25f)
         val lf = File(filesDir, "logo.png")
         if (lf.exists()) edit.logo = BitmapFactory.decodeFile(lf.absolutePath)
     }
@@ -1986,6 +1942,16 @@ Format:
             .putFloat("e_lcy", edit.logoCy)
             .putFloat("e_lsize", edit.logoSize)
             .putFloat("e_lalpha", edit.logoAlpha)
+            .putInt("e_border_fx", edit.borderFx)
+            .putInt("e_fx", edit.fxEffect)
+            .putString("e_mq_text", edit.mqText)
+            .putInt("e_mq_pos", edit.mqPos)
+            .putString("e_mq_font", edit.mqFont)
+            .putInt("e_mq_color", edit.mqColor)
+            .putInt("e_mq_ocolor", edit.mqOutlineColor)
+            .putInt("e_mq_bg", edit.mqBgColor)
+            .putFloat("e_mq_bga", edit.mqBgAlpha)
+            .putFloat("e_mq_speed", edit.mqSpeed)
             .apply()
     }
 
@@ -2080,47 +2046,60 @@ Format:
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
-        val names = listOf(t("စာတန်း", "Subtitle"), "Blur", "Logo", t("ဗီဒီယို Zoom", "Video Zoom"), "Watermark")
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        names.forEachIndexed { i, n ->
-            val b = Button(this).apply {
-                text = n
-                textSize = 12f
-                minWidth = 0
-                minimumWidth = 0
-                setOnClickListener {
-                    edit.target = i
-                    paintTargets()
-                    preview.invalidate()
-                    scrollToSection(i)
-                }
+        fun smallBtn(n: String, tint: Int, action: () -> Unit) = Button(this).apply {
+            text = n
+            textSize = 10f
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(dp(2), dp(3), dp(2), dp(3))
+            if (tint != -1) glassBtn(this, tint, false)
+            setOnClickListener { action() }
+        }
+        fun btnRow(btns: List<Button>) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            btns.forEach {
+                addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             }
-            targetBtns.add(b)
-            row.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
-        val jumpRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(
-            t("ဖောင့်", "Font") to 5,
-            "Ratio" to 6,
-            "Border" to 7,
-            "Flip" to 8
-        ).forEach { (n, idx) ->
-            jumpRow.addView(
-                Button(this).apply {
-                    text = n
-                    textSize = 12f
-                    minWidth = 0
-                    minimumWidth = 0
-                    glassBtn(this, 0xFF039BE5.toInt(), false)
-                    setOnClickListener { scrollToSection(idx) }
-                },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val names = listOf(t("စာတန်း", "Subtitle"), "Blur", "Logo", t("ဗီဒီယို Zoom", "Video Zoom"), "Watermark")
+        val row = btnRow(names.mapIndexed { i, n ->
+            smallBtn(n, -1) {
+                edit.target = i
+                paintTargets()
+                preview.invalidate()
+                scrollToSection(i)
+            }.also { targetBtns.add(it) }
+        })
+        val jumpRow = btnRow(
+            listOf(
+                t("ဖောင့်", "Font") to 5,
+                "Ratio" to 6,
+                "Border" to 7,
+                "Flip" to 8
+            ).map { (n, idx) -> smallBtn(n, 0xFF039BE5.toInt()) { scrollToSection(idx) } }
+        )
+        val voiceRow = btnRow(
+            listOf(
+                smallBtn(t("အသံများ", "Voices"), 0xFF00897B.toInt()) { scrollToSection(9) },
+                smallBtn("Voice clone engine download", 0xFF00897B.toInt()) { scrollToSection(10) },
+                smallBtn("Nara voices", 0xFF00897B.toInt()) { scrollToSection(11) }
             )
-        }
+        )
+        val moreRow = btnRow(
+            listOf(
+                smallBtn("Fairuse", 0xFF8E24AA.toInt()) { scrollToSection(12) },
+                smallBtn("Thumbnail", 0xFF00897B.toInt()) { openThumbPage(true) },
+                smallBtn("Filters", 0xFF039BE5.toInt()) { scrollToSection(13) }
+            )
+        )
         targetRow = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(row)
             addView(jumpRow)
+            addView(voiceRow)
+            addView(moreRow)
         }
         paintTargets()
     }
@@ -2136,6 +2115,33 @@ Format:
         }
     }
 
+    /** Wrap a SeekBar with (−) (+) step buttons. */
+    private fun seekRow(bar: SeekBar, onStep: ((Int) -> Unit)? = null): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun stepBtn(txt: String, delta: Int) = Button(this).apply {
+            text = txt
+            textSize = 15f
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(dp(14), dp(2), dp(14), dp(2))
+            setOnClickListener {
+                val step = maxOf(1, bar.max / 20)
+                val v = (bar.progress + delta * step).coerceIn(0, bar.max)
+                bar.progress = v
+                onStep?.invoke(v)
+            }
+        }
+        row.addView(stepBtn("−", -1))
+        row.addView(bar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(stepBtn("+", 1))
+        return row
+    }
+
     private fun addSeek(
         layout: LinearLayout,
         title: String,
@@ -2149,12 +2155,20 @@ Format:
         bar.max = max
         bar.progress = read().coerceIn(0, max)
         lab.text = title + " " + fmt(bar.progress)
+        fun applyValue(p: Int) {
+            lab.text = title + " " + fmt(p)
+            onSet(p)
+            preview.invalidateBase()
+            preview.invalidate()
+            saveStyle()
+        }
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(b: SeekBar?, p: Int, fromUser: Boolean) {
                 lab.text = title + " " + fmt(p)
                 if (fromUser) {
                     onSet(p)
                     preview.invalidateBase()
+                    preview.invalidate()
                 }
             }
 
@@ -2164,9 +2178,12 @@ Format:
                 saveStyle()
             }
         })
-        syncers.add { bar.progress = read().coerceIn(0, max) }
+        syncers.add {
+            bar.progress = read().coerceIn(0, max)
+            lab.text = title + " " + fmt(bar.progress)
+        }
         layout.addView(lab)
-        layout.addView(bar)
+        layout.addView(seekRow(bar) { applyValue(it) })
     }
 
     private fun section(layout: LinearLayout, title: String): View {
@@ -2361,6 +2378,22 @@ Format:
         paintSizes()
         layout.addView(label(t("Border အရွယ်", "Border size")))
         layout.addView(sizeRow)
+        layout.addView(label(t("Border Effect (အရောင်တစ်ခုတည်း / Rainbow)", "Border effect (single colour / Rainbow)")))
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.BORDER_FX_NAMES
+            )
+            setSelection(edit.borderFx)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.borderFx = pos
+                    preview.invalidate()
+                    saveStyle()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
 
         // ---------- video ----------
         sectionViews[3] = section(layout, t("ဗီဒီယို (Zoom / Mirror / Filter)", "Video (Zoom / Mirror / Filter)"))
@@ -2398,6 +2431,25 @@ Format:
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                     edit.filter = pos
+                    preview.invalidate()
+                    saveStyle()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+
+        val fxLabel = label("Effects (Glow / HDR / Light / Grain / Line / Noise / VHS / REC)")
+        sectionViews[13] = fxLabel
+        layout.addView(fxLabel)
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.FX_NAMES
+            )
+            setSelection(edit.fxEffect)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.fxEffect = pos
                     preview.invalidate()
                     saveStyle()
                 }
@@ -2534,6 +2586,69 @@ Format:
         }
         addSeek(layout, t("Animation မြန်နှုန်း", "Animation speed"), 100, { ((30f - edit.wmPeriod) / 0.26f).toInt() }, { "$it" }) {
             edit.wmPeriod = 30f - it * 0.26f
+        }
+
+        // ---------- scrolling text (marquee) ----------
+        sectionViews[14] = section(layout, t("စာတန်းပြေး", "Scrolling text"))
+        layout.addView(EditText(this).apply {
+            hint = t("ပြေးမယ့် စာသား ရိုက်ပါ", "Type the scrolling text")
+            setText(edit.mqText)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    edit.mqText = s?.toString() ?: ""
+                    preview.invalidate()
+                    saveStyle()
+                }
+            })
+        })
+        layout.addView(label(t("စာတန်းပြေး နေရာ", "Scrolling text position")))
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, EditState.MQ_POS_NAMES
+            )
+            setSelection(edit.mqPos)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.mqPos = pos
+                    preview.invalidate()
+                    saveStyle()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        layout.addView(label(t("စာတန်းပြေး ဖောင့်", "Scrolling text font")))
+        layout.addView(Spinner(this).apply {
+            val items = listOf(t("ဖုန်းရဲ့ ပုံမှန်ဖောင့်", "Phone default font")) + fontNames
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items)
+            val idx = fontNames.indexOf(edit.mqFont)
+            setSelection(if (idx >= 0) idx + 1 else 0)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.mqFont = if (pos > 0) fontNames[pos - 1] else ""
+                    edit.mqTypeface = loadFont(edit.mqFont)
+                    preview.invalidate()
+                    saveStyle()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        layout.addView(label(t("စာတန်းပြေး စာလုံးအရောင်", "Scrolling text colour")))
+        layout.addView(swatchRow(colors10, { edit.mqColor }) { edit.mqColor = it })
+        layout.addView(label(t("စာတန်းပြေး Outline အရောင်", "Scrolling text outline colour")))
+        layout.addView(swatchRow(colors10, { edit.mqOutlineColor }) { edit.mqOutlineColor = it })
+        layout.addView(label(t("စာတန်းပြေး နောက်ခံအရောင်", "Scrolling text background colour")))
+        layout.addView(swatchRow(bgColors, { edit.mqBgColor }) { edit.mqBgColor = it })
+        addSeek(layout, t("စာတန်းပြေး နောက်ခံ Opacity", "Scrolling text background opacity"), 100,
+            { (edit.mqBgAlpha * 100).toInt() }, { "$it%" }) {
+            edit.mqBgAlpha = it / 100f
+        }
+        addSeek(layout, t("စာတန်းပြေး မြန်နှုန်း", "Scrolling text speed"), 100,
+            { ((edit.mqSpeed - 0.05f) / 0.0075f).toInt() }, { "$it" }) {
+            edit.mqSpeed = 0.05f + it * 0.0075f
         }
 
     }
@@ -3123,7 +3238,7 @@ Format:
             textSize = 14f
         }
         layout.addView(logoSizeLabel)
-        layout.addView(SeekBar(this).apply {
+        layout.addView(seekRow(SeekBar(this).apply {
             max = 100
             progress = ((thumbLogoSize - 0.05f) / 0.005f).toInt().coerceIn(0, 100)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -3136,7 +3251,7 @@ Format:
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
                 override fun onStopTrackingTouch(bar: SeekBar?) {}
             })
-        })
+        }))
         val sendRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         sendRow.addView(Button(this).apply {
             text = "Gemini နဲ့ ထုတ်မယ်"
@@ -3826,6 +3941,18 @@ Format:
         if (requestCode == voiceCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             cloneAndPreview { VoiceClone.decodeAudioFile(this, uri) }
+        }
+        if (requestCode == f5VoiceCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            runJob(t("ကိုယ့်အသံဖိုင် တင်နေသည်...", "Uploading your voice file...")) {
+                // decodeAudioFile returns 44.1 kHz mono; saveF5Ref resamples to 24 kHz
+                val samples = VoiceClone.decodeAudioFile(this, uri)
+                runOnUiThread { saveF5Ref(samples) }
+                t(
+                    "ကိုယ့်အသံဖိုင် သိမ်းပြီးပါပြီ ✅ F5 စာသားအတိုင်း ဖတ်ထားတဲ့ဖိုင် ဖြစ်ရပါမယ်",
+                    "Voice file saved ✅ It should be a reading of the F5 script"
+                )
+            }
         }
         if (requestCode == srtImportCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return

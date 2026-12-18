@@ -50,6 +50,20 @@ class EditState {
     var wmOutlineColor = Color.BLACK
     var wmBg = 0
     var wmBgAlpha = 0.6f
+    // border animation: 0 static, 1 blink, 2 pulse, 3 squishing, 4 rainbow running
+    var borderFx = 0
+    // video effect: 0 none, 1 glow, 2 HDR, 3 light, 4 grain, 5 line, 6 noise, 7 VHS, 8 REC
+    var fxEffect = 0
+    // scrolling text (marquee)
+    var mqText = ""
+    var mqPos = 2 // 0 top, 1 middle, 2 bottom
+    var mqFont = ""
+    var mqTypeface: android.graphics.Typeface? = null
+    var mqColor = Color.WHITE
+    var mqOutlineColor = Color.BLACK
+    var mqBgColor = Color.BLACK
+    var mqBgAlpha = 0.5f
+    var mqSpeed = 0.25f // frame widths per second
 
     fun outAspect(srcAr: Float): Float = if (ratio == 0) srcAr else RATIOS[ratio]
 
@@ -87,7 +101,8 @@ class EditState {
         panY = panY.coerceIn(half, 1f - half)
     }
 
-    fun needsVideoEffect() = ratio != 0 || zoom > 1.001f || flip || filter != 0 || (blurOn && blurAlpha > 0f)
+    fun needsVideoEffect() = ratio != 0 || zoom > 1.001f || flip || filter != 0 ||
+        (blurOn && blurAlpha > 0f) || fxEffect in 1..7
 
     fun copy(): EditState {
         val e = EditState()
@@ -101,6 +116,10 @@ class EditState {
         e.wmX = wmX; e.wmY = wmY; e.wmMode = wmMode; e.wmPeriod = wmPeriod
         e.wmBold = wmBold; e.wmOutline = wmOutline; e.wmOutlineColor = wmOutlineColor
         e.wmBg = wmBg; e.wmBgAlpha = wmBgAlpha
+        e.borderFx = borderFx; e.fxEffect = fxEffect
+        e.mqText = mqText; e.mqPos = mqPos; e.mqFont = mqFont; e.mqTypeface = mqTypeface
+        e.mqColor = mqColor; e.mqOutlineColor = mqOutlineColor
+        e.mqBgColor = mqBgColor; e.mqBgAlpha = mqBgAlpha; e.mqSpeed = mqSpeed
         return e
     }
 
@@ -128,6 +147,22 @@ class EditState {
                 "Green (အစိမ်း)", "Gray (ခဲရောင်)", "Emerald (မြ)", "Pink (ပန်းရောင်)", "Rainbow (သက်တန့်)",
                 "Neon Pink", "Neon Cyan", "Neon Green", "Neon Purple", "Neon Yellow"
             )
+        val BORDER_FX_NAMES: List<String>
+            get() = if (en) listOf(
+                "Static (normal)", "Overall blink", "Overall pulse",
+                "Overall squishing", "Rainbow running (animated)"
+            ) else listOf(
+                "အသေ (ပုံမှန်)", "Overall blink (မှိတ်တုတ်)", "Overall pulse (ခုန်)",
+                "Overall squishing (ကျုံ့/ချဲ့)", "Rainbow ပြေး (animated)"
+            )
+        val FX_NAMES: List<String>
+            get() = listOf(
+                if (en) "None" else "မရှိ", "Glow", "HDR", "Light", "Grain",
+                "Line", "Noise", "VHS", "REC"
+            )
+        val MQ_POS_NAMES: List<String>
+            get() = if (en) listOf("Top", "Middle", "Bottom")
+            else listOf("အပေါ်", "အလယ်", "အောက်")
         val WM_MODE_NAMES: List<String>
             get() = if (en) listOf(
                 "Static (move by hand)", "Orbit around the four corners",
@@ -279,6 +314,9 @@ class EditShaderProgram(useHdr: Boolean, private val e: EditState) : BaseGlShade
             program.setFloatsUniform("uFill", e.coverFrac(srcAr))
             program.setFloatUniform("uBg", if (e.fitMode == 1) 1f else 0f)
             program.setFloatsUniform("uCm", Filters.glMatrix(e.filter))
+            program.setFloatUniform("uFx", e.fxEffect.toFloat())
+            program.setFloatUniform("uTime", presentationTimeUs / 1_000_000f)
+            program.setFloatsUniform("uRes", floatArrayOf(w.toFloat(), h.toFloat()))
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         } catch (ex: GlUtil.GlException) {
@@ -299,6 +337,74 @@ class EditShaderProgram(useHdr: Boolean, private val e: EditState) : BaseGlShade
         private const val VERTEX = """
 attribute vec4 aFramePosition;
 varying vec2 vTexCoord;
+vec3 applyFx(vec3 col, vec2 uv) {
+  if (uFx < 0.5) { return col; }
+  vec2 px = 1.0 / uRes;
+  if (uFx < 1.5) {
+    // Glow: soft bloom from a small blur, screen-blended
+    vec3 blur = vec3(0.0);
+    for (int i = -2; i <= 2; i++) {
+      for (int j = -2; j <= 2; j++) {
+        blur += fetch(uv + vec2(float(i), float(j)) * px * 3.0);
+      }
+    }
+    blur /= 25.0;
+    vec3 glow = 1.0 - (1.0 - col) * (1.0 - blur * 0.85);
+    return mix(col, glow, 0.65);
+  }
+  if (uFx < 2.5) {
+    // HDR: unsharp local contrast + saturation/contrast lift
+    vec3 blur = (fetch(uv + vec2(px.x * 2.0, 0.0)) + fetch(uv - vec2(px.x * 2.0, 0.0))
+      + fetch(uv + vec2(0.0, px.y * 2.0)) + fetch(uv - vec2(0.0, px.y * 2.0))) * 0.25;
+    vec3 c = col + (col - blur) * 0.9;
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(lum), c, 1.35);
+    c = (c - 0.5) * 1.18 + 0.5;
+    return c;
+  }
+  if (uFx < 3.5) {
+    // Light: warm light leak from the top corner, gently breathing
+    float d = distance(uv, vec2(0.92, 1.05));
+    float leak = smoothstep(1.15, 0.0, d);
+    leak *= 0.85 + 0.15 * sin(uTime * 0.7);
+    vec3 warm = vec3(1.0, 0.62, 0.28) * leak * 0.55;
+    return 1.0 - (1.0 - col) * (1.0 - warm);
+  }
+  if (uFx < 4.5) {
+    // Grain: fine monochrome film grain
+    float g = hash12(uv * uRes + fract(uTime) * 371.0) - 0.5;
+    return col + g * 0.16;
+  }
+  if (uFx < 5.5) {
+    // Line: fine horizontal scan lines with a slow rolling band
+    float lines = 0.82 + 0.18 * sin(uv.y * uRes.y * 3.14159);
+    float band = smoothstep(0.10, 0.0, abs(fract(uv.y - uTime * 0.05) - 0.5) - 0.40);
+    return col * lines + band * 0.05;
+  }
+  if (uFx < 6.5) {
+    // Noise: coarse colour noise
+    vec2 cell = floor(uv * uRes / 3.0);
+    float t = floor(uTime * 24.0);
+    vec3 n = vec3(
+      hash12(cell + t * 17.0),
+      hash12(cell + t * 29.0 + 100.0),
+      hash12(cell + t * 43.0 + 200.0)) - 0.5;
+    return col + n * 0.28;
+  }
+  // VHS: chroma shift, scanlines, tracking band, faded colours
+  float shift = 0.004 + 0.002 * sin(uTime * 2.0);
+  vec3 c;
+  c.r = fetch(uv + vec2(shift, 0.0)).r;
+  c.g = col.g;
+  c.b = fetch(uv - vec2(shift, 0.0)).b;
+  float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(vec3(lum), c, 0.72) * 1.04;
+  c *= 0.90 + 0.10 * sin(uv.y * uRes.y * 3.14159);
+  float track = smoothstep(0.05, 0.0, abs(fract(uv.y + uTime * 0.11) - 0.5) - 0.45);
+  c += track * (hash12(uv * uRes + uTime * 91.0) - 0.3) * 0.35;
+  return c;
+}
+
 void main() {
   gl_Position = aFramePosition;
   vTexCoord = aFramePosition.xy * 0.5 + 0.5;
@@ -322,6 +428,15 @@ uniform mat4 uCm;
 uniform vec2 uFit;
 uniform vec2 uFill;
 uniform float uBg;
+uniform float uFx;
+uniform float uTime;
+uniform vec2 uRes;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
 
 vec3 sampleSrc(vec2 q) {
   vec2 p = clamp(q, 0.0, 1.0);
@@ -371,6 +486,7 @@ void main() {
     col = mix(base, sum / wsum, m);
   }
   col = clamp((uCm * vec4(col, 1.0)).rgb, 0.0, 1.0);
+  col = clamp(applyFx(col, vTexCoord), 0.0, 1.0);
   gl_FragColor = vec4(col, 1.0);
 }
 """
