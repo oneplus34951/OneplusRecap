@@ -2871,6 +2871,7 @@ Format:
                 )
                 .build()
             val tf = Transformer.Builder(this)
+                .setPortraitEncodingEnabled(true)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
@@ -3599,6 +3600,7 @@ Format:
     // Transformer တစ်ခါ run ပြီး ပြီးရင် onDone ကို ခေါ်၊ progress ကို label နဲ့ပြ
     private fun runTransformer(label: String, startIt: (Transformer) -> Unit, onDone: () -> Unit) {
         val tf = Transformer.Builder(this)
+            .setPortraitEncodingEnabled(true)
             .setVideoMimeType(MimeTypes.VIDEO_H264)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {

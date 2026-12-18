@@ -106,7 +106,7 @@ class EditState {
     }
 
     fun needsVideoEffect() = ratio != 0 || zoom > 1.001f || flip || filter != 0 ||
-        (blurOn && blurAlpha > 0f) || fxEffect in 1..7 || srcRotation != 0
+        (blurOn && blurAlpha > 0f) || fxEffect in 1..7
 
     fun copy(): EditState {
         val e = EditState()
@@ -290,14 +290,13 @@ class EditShaderProgram(useHdr: Boolean, private val e: EditState) : BaseGlShade
     }
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
-        // input is coded size; display size swaps for 90/270 rotation
-        val swap = e.srcRotation == 90 || e.srcRotation == 270
-        val dispW = if (swap) inputHeight else inputWidth
-        val dispH = if (swap) inputWidth else inputHeight
-        val s = e.outSize(dispW, dispH)
+        // Media3 already delivers frames upright in display orientation;
+        // portrait encoding is enabled on the Transformer so the output
+        // is coded upright with no rotation metadata.
+        val s = e.outSize(inputWidth, inputHeight)
         w = s[0]
         h = s[1]
-        srcAr = dispW.toFloat() / dispH
+        srcAr = inputWidth.toFloat() / inputHeight
         return Size(w, h)
     }
 
@@ -324,7 +323,6 @@ class EditShaderProgram(useHdr: Boolean, private val e: EditState) : BaseGlShade
             program.setFloatUniform("uBg", if (e.fitMode == 1) 1f else 0f)
             program.setFloatsUniform("uCm", Filters.glMatrix(e.filter))
             program.setFloatUniform("uFx", e.fxEffect.toFloat())
-            program.setFloatUniform("uRot", e.srcRotation.toFloat())
             program.setFloatUniform("uTime", presentationTimeUs / 1_000_000f)
             program.setFloatsUniform("uRes", floatArrayOf(w.toFloat(), h.toFloat()))
             program.bindAttributesAndUniforms()
@@ -371,7 +369,6 @@ uniform vec2 uFit;
 uniform vec2 uFill;
 uniform float uBg;
 uniform float uFx;
-uniform float uRot;
 uniform float uTime;
 uniform vec2 uRes;
 
@@ -384,11 +381,6 @@ float hash12(vec2 p) {
 vec3 sampleSrc(vec2 q) {
   vec2 p = clamp(q, 0.0, 1.0);
   if (uFlip > 0.5) { p.x = 1.0 - p.x; }
-  // bake source rotation metadata into pixels (GL coords, y up):
-  // display uv -> coded uv for clockwise rotation to display
-  if (uRot > 45.0 && uRot < 135.0) { p = vec2(1.0 - p.y, p.x); }
-  else if (uRot > 135.0 && uRot < 225.0) { p = vec2(1.0 - p.x, 1.0 - p.y); }
-  else if (uRot > 225.0) { p = vec2(p.y, 1.0 - p.x); }
   return texture2D(uTexSampler, p).rgb;
 }
 
