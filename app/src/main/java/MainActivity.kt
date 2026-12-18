@@ -601,6 +601,14 @@ Format:
             text = t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
             setOnClickListener { speak() }
         }
+        val cancelVoiceBtn = Button(this).apply {
+            text = t("အသံထုတ်တာ ရပ်မယ်", "Stop generating voice")
+            setOnClickListener {
+                F5Engine.cancelled = true
+                status.text = t("ရပ်နေပါတယ်... ပြီးပြီးသား အပိုင်းတွေ သိမ်းထားပါတယ်",
+                    "Stopping... finished parts are kept")
+            }
+        }
         val srtBtn = Button(this).apply {
             text = t("SRT သိမ်းမယ်", "Save SRT")
             setOnClickListener { saveSrt() }
@@ -730,7 +738,7 @@ Format:
         layout.addView(speedBar)
         layout.addView(voiceLabel)
         layout.addView(voiceBar)
-        layout.addView(speakBtn)
+        layout.addView(rowOf(speakBtn, cancelVoiceBtn))
         layout.addView(listenBtn)
         layout.addView(saveBtn)
         layout.addView(rowOf(srtAddBtn, srtBtn, srtDelBtn))
@@ -1532,9 +1540,54 @@ Format:
         }
     }
 
+    /** Narration in the F5 cloned voice, segment by segment with resume cache. */
+    private fun speakF5() {
+        prefs.edit().putString("input", cleanInput()).apply()
+        stopPlayer()
+        val text = textToRead()
+        val now = speed
+        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
+            ?: listOf(Seg(0.0, 0.0, text))
+        F5Engine.cancelled = false
+        runJob(t("F5 အသံ ထုတ်နေသည်...", "Generating F5 voice...")) {
+            val began = System.currentTimeMillis()
+            try {
+                val ref = F5Engine.readRefWav(f5RefFile())
+                val spans = F5Engine.synthesizeTimeline(
+                    f5Dir(), File(filesDir, "f5cache"), ref,
+                    "မင်္ဂလာပါ။ ကျွန်တော်က စိုးမင်းဦး ဖြစ်ပါတယ်။ ဒီနေ့ ဇာတ်လမ်းအကျဉ်းလေးကို စတင်လိုက်ကြရအောင်။",
+                    "ref-${f5RefFile().lastModified()}-${f5RefFile().length()}",
+                    segs, audioFile()
+                ) { i, n ->
+                    runOnUiThread {
+                        status.text = t(
+                            "F5 အသံ ထုတ်နေသည်... အပိုင်း $i/$n (ဖုန်းပူရင် ရပ်ပြီး နောက်မှ ဆက်လုပ်လို့ရပါတယ်)",
+                            "Generating F5 voice... part $i/$n (you can stop and resume later)"
+                        )
+                    }
+                }
+                if (segments() != null) {
+                    File(filesDir, "recap.srt").writeText(toSrt(spans))
+                    writeSpans(spans, segs, now)
+                    srcSpans = null
+                    getSharedPreferences("recap", 0).edit().putFloat("speed", now.toFloat()).apply()
+                }
+                t("F5 အသံ ပြီးပါပြီ ✅ (${(System.currentTimeMillis() - began) / 60000} မိနစ်)",
+                    "F5 voice done ✅ (${(System.currentTimeMillis() - began) / 60000} min)")
+            } catch (e: F5Engine.Cancelled) {
+                t("ရပ်လိုက်ပါပြီ — ပြီးပြီးသား အပိုင်းတွေ သိမ်းထားလို့ ပြန်နှိပ်ရင် ဆက်လုပ်ပါမယ်",
+                    "Stopped — finished parts are kept, tap again to resume")
+            }
+        }
+    }
+
     private fun speak() {
         if (narr != 0) {
             speakEnglish()
+            return
+        }
+        if (F5Engine.isInstalled(f5Dir()) && f5RefFile().exists()) {
+            speakF5()
             return
         }
         if (!TtsEngine.isModelInstalled(modelDir())) {

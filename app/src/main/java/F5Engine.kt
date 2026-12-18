@@ -29,6 +29,11 @@ object F5Engine {
     private const val HOP = 256
     const val RATE = 24000
 
+    @Volatile
+    var cancelled = false
+
+    class Cancelled : Exception("cancelled")
+
     fun isInstalled(dir: File) = REQUIRED.all { File(dir, it).length() > 0 }
 
     fun downloadAndInstall(filesDir: File, dir: File, progress: (Long, Long) -> Unit) {
@@ -132,26 +137,135 @@ object F5Engine {
         progress: (Int, Int) -> Unit
     ): Double {
         val started = System.nanoTime()
-        val vocab = HashMap<String, Int>()
-        File(dir, "vocab.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
-            lines.forEachIndexed { i, line -> vocab[line] = i }
+        Session(dir).use { session ->
+            writeWav(out, session.generate(refSamples, refText, genText, progress))
         }
-        val ref = if (refText.endsWith(" ")) refText else "$refText "
-        val ids = (ref + genText).map { vocab[it.toString()] ?: 0 }.toIntArray()
-        val refFrames = refSamples.size / HOP
-        val refBytes = ref.toByteArray(Charsets.UTF_8).size.coerceAtLeast(1)
-        val genBytes = genText.toByteArray(Charsets.UTF_8).size
-        val duration = refFrames + (refFrames.toDouble() / refBytes * genBytes).toInt()
+        return (System.nanoTime() - started) / 1e9
+    }
 
-        val env = OrtEnvironment.getEnvironment()
-        val opts = OrtSession.SessionOptions().apply {
+    /** Read a 24 kHz mono 16-bit wav (the saved F5 reference). */
+    fun readRefWav(file: File): FloatArray {
+        val bytes = file.readBytes()
+        val n = (bytes.size - 44) / 2
+        val ref = FloatArray(n)
+        for (i in 0 until n) {
+            val lo = bytes[44 + i * 2].toInt() and 0xFF
+            val hi = bytes[44 + i * 2 + 1].toInt()
+            ref[i] = ((hi shl 8) or lo) / 32768f
+        }
+        return ref
+    }
+
+    /**
+     * Generate narration for [segs] on their timeline (24 kHz wav).
+     * Finished segments are cached in [cacheDir] keyed by text + reference
+     * identity, so an interrupted run resumes where it stopped.
+     * [progress] gets (segmentIndex, segmentCount).
+     */
+    fun synthesizeTimeline(
+        dir: File,
+        cacheDir: File,
+        refSamples: FloatArray,
+        refText: String,
+        refKey: String,
+        segs: List<Seg>,
+        out: File,
+        progress: (Int, Int) -> Unit
+    ): List<Seg> {
+        require(segs.isNotEmpty()) { "အပိုင်း မရှိပါ" }
+        cacheDir.mkdirs()
+        val spans = ArrayList<Seg>()
+        Session(dir).use { session ->
+            java.io.RandomAccessFile(out, "rw").use { f ->
+                f.setLength(0)
+                f.write(ByteArray(44))
+                var written = 0L
+                fun silence(samples: Long) {
+                    var left = samples * 2
+                    val zeros = ByteArray(65536)
+                    while (left > 0) {
+                        val k = minOf(left, zeros.size.toLong()).toInt()
+                        f.write(zeros, 0, k)
+                        left -= k
+                    }
+                }
+                fun pcm(a: FloatArray) {
+                    val buf = java.nio.ByteBuffer.allocate(a.size * 2)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    for (v in a) buf.putShort((v.coerceIn(-1f, 1f) * 32767).toInt().toShort())
+                    f.write(buf.array())
+                    written += a.size
+                }
+                for ((i, seg) in segs.withIndex()) {
+                    if (cancelled) throw Cancelled()
+                    progress(i + 1, segs.size)
+                    val key = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest("$refKey\n${seg.text}".toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+                    val cacheFile = File(cacheDir, "$key.wav")
+                    val samples = if (cacheFile.length() > 44) {
+                        readRefWav(cacheFile)
+                    } else {
+                        val generated = session.generate(refSamples, refText, seg.text) { _, _ -> }
+                        writeWav(cacheFile, generated)
+                        generated
+                    }
+                    val begin = maxOf((seg.start * RATE).toLong(), written)
+                    silence(begin - written)
+                    written = begin
+                    pcm(samples)
+                    spans.add(Seg(begin.toDouble() / RATE, written.toDouble() / RATE, seg.text))
+                }
+                val endSample = (segs.last().end * RATE).toLong()
+                if (endSample > written) {
+                    silence(endSample - written)
+                    written = endSample
+                }
+                f.seek(0)
+                f.write(wavHeader((written * 2).toInt()))
+            }
+        }
+        return spans
+    }
+
+    private fun wavHeader(size: Int): ByteArray {
+        val head = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        head.put("RIFF".toByteArray()).putInt(36 + size).put("WAVEfmt ".toByteArray())
+        head.putInt(16).putShort(1).putShort(1).putInt(RATE).putInt(RATE * 2)
+        head.putShort(2).putShort(16).put("data".toByteArray()).putInt(size)
+        return head.array()
+    }
+
+    /** One loaded F5 model, reused across segments. */
+    class Session(dir: File) : AutoCloseable {
+        private val vocab = HashMap<String, Int>()
+        private val env = OrtEnvironment.getEnvironment()
+        private val opts = OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 8))
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
-        val pre = env.createSession(File(dir, "F5_Preprocess.onnx").absolutePath, opts)
-        val tra = env.createSession(File(dir, "F5_Transformer.onnx").absolutePath, opts)
-        val dec = env.createSession(File(dir, "F5_Decode.onnx").absolutePath, opts)
-        try {
+        private val pre = env.createSession(File(dir, "F5_Preprocess.onnx").absolutePath, opts)
+        private val tra = env.createSession(File(dir, "F5_Transformer.onnx").absolutePath, opts)
+        private val dec = env.createSession(File(dir, "F5_Decode.onnx").absolutePath, opts)
+
+        init {
+            File(dir, "vocab.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEachIndexed { i, line -> vocab[line] = i }
+            }
+        }
+
+        fun generate(
+            refSamples: FloatArray,
+            refText: String,
+            genText: String,
+            progress: (Int, Int) -> Unit
+        ): FloatArray {
+            val ref = if (refText.endsWith(" ")) refText else "$refText "
+            val ids = (ref + genText).map { vocab[it.toString()] ?: 0 }.toIntArray()
+            val refFrames = refSamples.size / HOP
+            val refBytes = ref.toByteArray(Charsets.UTF_8).size.coerceAtLeast(1)
+            val genBytes = genText.toByteArray(Charsets.UTF_8).size
+            val duration = refFrames + (refFrames.toDouble() / refBytes * genBytes).toInt()
             val preOut = pre.run(
                 mapOf(
                     "audio" to OnnxTensor.createTensor(
@@ -170,6 +284,7 @@ object F5Engine {
             pre.outputNames.forEachIndexed { i, name -> parts[name] = preOut[i] as OnnxTensor }
             var noise = parts.getValue("noise")
             for (step in 0 until STEPS) {
+                if (cancelled) throw Cancelled()
                 progress(step + 1, STEPS)
                 val traOut = tra.run(
                     mapOf(
@@ -193,15 +308,15 @@ object F5Engine {
                     "ref_mel_tail" to parts.getValue("ref_mel_tail")
                 )
             )
-            val wavTensor = decOut[0] as OnnxTensor
-            val buf = wavTensor.floatBuffer
+            val buf = (decOut[0] as OnnxTensor).floatBuffer
             val samples = FloatArray(buf.remaining())
             buf.get(samples)
-            writeWav(out, samples)
-        } finally {
+            return samples
+        }
+
+        override fun close() {
             pre.close(); tra.close(); dec.close(); opts.close()
         }
-        return (System.nanoTime() - started) / 1e9
     }
 
     private fun writeWav(out: File, samples: FloatArray) {
