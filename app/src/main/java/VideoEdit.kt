@@ -337,6 +337,66 @@ class EditShaderProgram(useHdr: Boolean, private val e: EditState) : BaseGlShade
         private const val VERTEX = """
 attribute vec4 aFramePosition;
 varying vec2 vTexCoord;
+void main() {
+  gl_Position = aFramePosition;
+  vTexCoord = aFramePosition.xy * 0.5 + 0.5;
+}
+"""
+        private const val FRAGMENT = """
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform sampler2D uTexSampler;
+varying vec2 vTexCoord;
+uniform vec4 uRect;
+uniform float uBlurOn;
+uniform float uAlpha;
+uniform vec2 uStep;
+uniform vec3 uZoom;
+uniform float uFlip;
+uniform mat4 uCm;
+uniform vec2 uFit;
+uniform vec2 uFill;
+uniform float uBg;
+uniform float uFx;
+uniform float uTime;
+uniform vec2 uRes;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+vec3 sampleSrc(vec2 q) {
+  vec2 p = clamp(q, 0.0, 1.0);
+  if (uFlip > 0.5) { p.x = 1.0 - p.x; }
+  return texture2D(uTexSampler, p).rgb;
+}
+
+vec3 bgAt(vec2 uv) {
+  vec2 q = (uv - 0.5) / uFill + 0.5;
+  vec3 sum = vec3(0.0);
+  for (int i = -3; i <= 3; i++) {
+    for (int j = -3; j <= 3; j++) {
+      sum += sampleSrc(q + vec2(float(i), float(j)) * 0.03);
+    }
+  }
+  return sum / 49.0 * 0.6;
+}
+
+vec3 fetch(vec2 uv) {
+  vec2 q = (uv - 0.5) / uFit + 0.5;
+  if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) {
+    if (uBg > 0.5) { return bgAt(uv); }
+    return vec3(0.0);
+  }
+  vec2 p = (q - 0.5) / uZoom.x + vec2(uZoom.y, uZoom.z);
+  return sampleSrc(p);
+}
+
 vec3 applyFx(vec3 col, vec2 uv) {
   if (uFx < 0.5) { return col; }
   vec2 px = 1.0 / uRes;
@@ -405,65 +465,6 @@ vec3 applyFx(vec3 col, vec2 uv) {
   return c;
 }
 
-void main() {
-  gl_Position = aFramePosition;
-  vTexCoord = aFramePosition.xy * 0.5 + 0.5;
-}
-"""
-        private const val FRAGMENT = """
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-uniform sampler2D uTexSampler;
-varying vec2 vTexCoord;
-uniform vec4 uRect;
-uniform float uBlurOn;
-uniform float uAlpha;
-uniform vec2 uStep;
-uniform vec3 uZoom;
-uniform float uFlip;
-uniform mat4 uCm;
-uniform vec2 uFit;
-uniform vec2 uFill;
-uniform float uBg;
-uniform float uFx;
-uniform float uTime;
-uniform vec2 uRes;
-
-float hash12(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
-vec3 sampleSrc(vec2 q) {
-  vec2 p = clamp(q, 0.0, 1.0);
-  if (uFlip > 0.5) { p.x = 1.0 - p.x; }
-  return texture2D(uTexSampler, p).rgb;
-}
-
-vec3 bgAt(vec2 uv) {
-  vec2 q = (uv - 0.5) / uFill + 0.5;
-  vec3 sum = vec3(0.0);
-  for (int i = -3; i <= 3; i++) {
-    for (int j = -3; j <= 3; j++) {
-      sum += sampleSrc(q + vec2(float(i), float(j)) * 0.03);
-    }
-  }
-  return sum / 49.0 * 0.6;
-}
-
-vec3 fetch(vec2 uv) {
-  vec2 q = (uv - 0.5) / uFit + 0.5;
-  if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) {
-    if (uBg > 0.5) { return bgAt(uv); }
-    return vec3(0.0);
-  }
-  vec2 p = (q - 0.5) / uZoom.x + vec2(uZoom.y, uZoom.z);
-  return sampleSrc(p);
-}
 
 void main() {
   vec3 base = fetch(vTexCoord);
