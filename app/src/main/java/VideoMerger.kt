@@ -19,7 +19,7 @@ object VideoMerger {
 
     private class Frame(val data: ByteArray, val info: MediaCodec.BufferInfo)
 
-    fun merge(context: Context, video: Uri, wav: File, out: File, speed: Double) {
+    fun merge(context: Context, video: Uri, wav: File, out: File, speed: Double, orientation: Int? = null) {
         val frames = ArrayList<Frame>()
         val audioFormat = encode(wav, frames)
 
@@ -44,7 +44,7 @@ object VideoMerger {
 
         val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         try {
-            muxer.setOrientationHint(rotation)
+            muxer.setOrientationHint(orientation ?: rotation)
             val videoTrack = muxer.addTrack(videoFormat)
             val audioTrack = muxer.addTrack(audioFormat)
             muxer.start()

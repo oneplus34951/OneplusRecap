@@ -120,6 +120,7 @@ class MainActivity : Activity() {
     private var fontNames: List<String> = emptyList()
     private var vidW = 0
     private var vidH = 0
+    private var vidRot = 0
     private var transformer: Transformer? = null
 
     // ---- preview playback (frames grabbed one by one) ----
@@ -2728,6 +2729,7 @@ Format:
             val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             vidW = w
             vidH = h
+            vidRot = rot
             retriever = r
             runOnUiThread {
                 durMs = dur
@@ -2845,7 +2847,7 @@ Format:
         stopPlay()
         val used = prefs.getFloat("speed", 1f).toDouble()
         val src = loadSrcSpans()
-        val ed = edit.copy()
+        val ed = edit.copy().also { it.srcRotation = vidRot }
         val outSz = ed.outSize(vidW, vidH)
         val overlay = SubOverlay(src, outSz[0], outSz[1], style.copy(), ed, 1.0 / used)
         val tmp = File(cacheDir, "burn.mp4")
@@ -2862,6 +2864,8 @@ Format:
                         buildList<androidx.media3.common.Effect> {
                             if (ed.needsVideoEffect()) add(EditEffect(ed))
                             add(OverlayEffect(ImmutableList.of<TextureOverlay>(overlay)))
+                            add(Presentation.createForWidthAndHeight(
+                                outSz[0], outSz[1], Presentation.LAYOUT_SCALE_TO_FIT))
                         }
                     )
                 )
@@ -2876,7 +2880,7 @@ Format:
                         runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
                             val out = File(filesDir, "recap.mp4")
                             out.delete()
-                            VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp), audioFile(), out, used)
+                            VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp), audioFile(), out, used, orientation = 0)
                             tmp.delete()
                             finishExport(out, t("ပြင်ဆင်ပြီး ဗီဒီယို ပြီးပါပြီ ✅", "Video with edits is done ✅"))
                         }
@@ -3513,7 +3517,7 @@ Format:
         stopPlayer()
         stopPlay()
         val used = prefs.getFloat("speed", 1f).toDouble()
-        val ed = edit.copy()
+        val ed = edit.copy().also { it.srcRotation = vidRot }
         val outSz = ed.outSize(vidW, vidH)
         val tmp1 = File(cacheDir, "fairuse_pass1.mp4")
         val tmp2 = File(cacheDir, "fairuse_pass2.mp4")
@@ -3748,7 +3752,11 @@ Format:
             val edInv = ed.copy().also { it.flip = !it.flip }
             for ((pi, p) in pieces.withIndex()) {
                 val ms = Math.round(p.outDur * 1000)
-                val e = if (p.inv) edInv else ed
+                val e = when {
+                    p.kind == 1 -> (if (p.inv) edInv else ed).copy().also { it.srcRotation = 0 }
+                    p.inv -> edInv
+                    else -> ed
+                }
                 val vfx = ArrayList<androidx.media3.common.Effect>()
                 if (e.needsVideoEffect()) vfx.add(EditEffect(e))
                 // narration မြန်နှုန်းအတိုင်း scene ကိုပါ ပြမှ အချိန်ကိုက်�တယ်
@@ -3848,7 +3856,7 @@ Format:
                 runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
                     val out = File(filesDir, "fairuse.mp4")
                     out.delete()
-                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), audioFile(), out, 1.0)
+                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), audioFile(), out, 1.0, orientation = 0)
                     tmp1.delete()
                     tmp2.delete()
                     finishExport(out, t("Fairuse ဗီဒီယို ပြီးပါပြီ ✅", "Fairuse video is done ✅"))
