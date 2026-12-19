@@ -1102,7 +1102,8 @@ Format:
             runTransformer(
                 t("Gemini အတွက် ဗီဒီယို လျှော့နေသည် (${outW}x${outH})...", "Reducing video for Gemini (${outW}x${outH})..."),
                 { it.start(item, tmp.absolutePath) },
-                {
+                encoderFactory
+            ) {
                     status.text = t("Gallery ထဲ သိမ်းနေသည်...", "Saving to Gallery...")
                     worker.execute {
                         try {
@@ -1149,9 +1150,7 @@ Format:
                             }
                         }
                     }
-                },
-                encoderFactory
-            )
+            }
         } catch (e: Throwable) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             transformer = null
@@ -3776,8 +3775,8 @@ Format:
     private fun runTransformer(
         label: String,
         startIt: (Transformer) -> Unit,
-        onDone: () -> Unit,
-        encoderFactory: Codec.EncoderFactory? = null
+        encoderFactory: Codec.EncoderFactory? = null,
+        onDone: () -> Unit
     ) {
         val builder = Transformer.Builder(this)
             .setPortraitEncodingEnabled(true)
