@@ -2313,6 +2313,14 @@ Format:
             if (child is TextView && child.text?.toString()?.startsWith("━━") == true) {
                 headers.add(child)
             }
+            // အပေါ်ပိုင်း setting ၄ နေရာ: ဗီဒီယိုရွေး / ဘာသာစကား / Gemini Prompt / JSON
+            val txt = (child as? TextView)?.text?.toString() ?: ""
+            if (child === videoInfo || child === input ||
+                txt.startsWith("အသံ + စာတန်း") || txt.startsWith("Narration + subtitle") ||
+                txt.startsWith("Gemini Prompt (")
+            ) {
+                headers.add(child)
+            }
         }
         layout.removeAllViews()
         var box: LinearLayout? = null
