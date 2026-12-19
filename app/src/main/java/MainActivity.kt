@@ -312,6 +312,7 @@ Rules:
 - The text of a segment must describe only what is happening on screen during that segment (the visible action and emotion), not events before or after it. Do not mention anything that is not visible yet. If several things happen in one segment, mention them in the same order they appear on screen.
 - "start" and "end" are numbers in seconds (for example 12.5). Segments must not overlap and must follow in order.
 - $lenLine
+- The narration should take about as long to read aloud as the segment lasts (end minus start). Do not write much less text than fits, and never more, so the voice finishes when the scene ends.
 - The "text" of every segment must be in $outLang only.
 - Output only a JSON array. No explanations, no markdown, no code fences.
 
@@ -751,6 +752,14 @@ Format:
             text = t("Fade out သုံးမယ် (ပြကွက်အဆုံးမှာ)", "Use fade out (at the end of each scene)")
             isChecked = fuFadeOn
             setOnCheckedChangeListener { _, c -> fuFadeOn = c }
+        })
+        layout.addView(CheckBox(this).apply {
+            text = t(
+                "အသံပြီးတာနဲ့ ပြကွက်ပြောင်းမယ် (အသံကြား အပေါက်တွေ ဖယ်)",
+                "Switch scene as soon as the voice ends (remove silent gaps)"
+            )
+            isChecked = fuTight
+            setOnCheckedChangeListener { _, c -> fuTight = c }
         })
         layout.addView(Button(this).apply {
             text = t("Fairuse နဲ့ ထုတ်မယ်", "Export with Fairuse")
@@ -3489,6 +3498,60 @@ Format:
     }
 
     private var fuFadeOn = true
+    private var fuTight = true
+    private var fuAudioUse: File? = null
+
+    // voice segment တစ်ခုချင်းရဲ့ အသံပိုင်းကိုပဲ ဖြတ်ယူပြီး အကြားအပေါက် (JSON အချိန်ကြောင့် ဖြစ်တဲ့ တိတ်ဆိတ်ချိန်) ကို
+    // ဖယ်ကာ ဆက်ထားတယ်။ ဒါကြောင့် အသံပြောပြီးတာနဲ့ နောက် scene ကို ချက်ချင်း ပြောင်းလို့ရတယ်။
+    // return = (အသံအသစ်ပေါ်က segment အချိန်များ, အသံဖိုင်အသစ်)
+    private fun tightenVoice(spans: List<Seg>): Pair<List<Seg>, File> {
+        val rate = 44100
+        val bps = 2
+        val bytesPerSec = (rate * bps).toDouble()
+        val pad = 0.35
+        val tail = 0.05
+        val src = audioFile()
+        val total = maxOf(0L, src.length() - 44)
+        val outF = File(cacheDir, "fairuse_voice.wav")
+        outF.delete()
+        val res = ArrayList<Seg>()
+        var cur = 0.0
+        var dataBytes = 0L
+        val header = ByteArray(44)
+        java.io.RandomAccessFile(src, "r").use { raf ->
+            raf.readFully(header)
+            java.io.FileOutputStream(outF).use { fo ->
+                fo.write(header)
+                val padBytes = ByteArray((Math.round(pad * rate) * bps).toInt())
+                for (sp in spans) {
+                    val b0 = (Math.round(sp.start * rate) * bps).coerceIn(0L, total)
+                    val b1 = (Math.round((sp.end + tail) * rate) * bps).coerceIn(b0, total)
+                    val len = (b1 - b0).toInt()
+                    val buf = ByteArray(len)
+                    raf.seek(44 + b0)
+                    raf.readFully(buf)
+                    fo.write(buf)
+                    fo.write(padBytes)
+                    val dur = len / bytesPerSec
+                    res.add(Seg(cur, cur + dur, sp.text))
+                    cur += dur + pad
+                    dataBytes += len + padBytes.size
+                }
+            }
+        }
+        // WAV header ရဲ့ အရွယ်အစားနှစ်ခုကို ပြင်
+        java.io.RandomAccessFile(outF, "rw").use { w ->
+            fun le(v: Long) = byteArrayOf(
+                (v and 0xFF).toByte(), ((v shr 8) and 0xFF).toByte(),
+                ((v shr 16) and 0xFF).toByte(), ((v shr 24) and 0xFF).toByte()
+            )
+            w.seek(4)
+            w.write(le(36 + dataBytes))
+            w.seek(40)
+            w.write(le(dataBytes))
+        }
+        return Pair(res, outF)
+    }
 
     // Fairuse: Scene1 ရုပ်အရှင်→ပုံသေ zoom၊ Scene2 slow motion→ပုံသေ၊ Scene3 Flip ရုပ်အရှင်→ပုံသေ zoom (scene တိုင်း fade)
     // အဆင့် ၁: ပြကွက်တွေကို ဆက်ပေါင်း၊ အဆင့် ၂: logo/စာတန်း/fade ကို zoom မလိုက်အောင် နောက်မှ အပေါ်ကတင်
@@ -3503,14 +3566,13 @@ Format:
             status.text = t("ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ", "Generate the voice first")
             return
         }
-        var outSpans = loadOutSpans()
+        var outSpans0 = loadOutSpans()
         // segment အချိန် မရှိရင်လည်း (JSON မပါဘဲ အသံထုတ်ထားတာ) အသံတစ်ပိုင်းလုံးကို
         // ဗီဒီယိုတစ်ပိုင်းလုံးနဲ့ ညှိပြီး Fairuse ထုတ်လို့ရအောင် fallback လုပ်တယ်
-        val spanFallback = outSpans.isEmpty()
+        val spanFallback = outSpans0.isEmpty()
         if (spanFallback) {
-            // header က sample rate အတိုင်း တွက်ရမယ် (F5/Nara 24 kHz၊ အဟောင်း TTS 44.1 kHz)
-            val wavDur = maxOf(VideoMerger.durationSec(audioFile()), 0.1)
-            outSpans = listOf(Seg(0.0, wavDur, ""))
+            val wavDur = maxOf((audioFile().length() - 44) / 88200.0, 0.1)
+            outSpans0 = listOf(Seg(0.0, wavDur, ""))
         }
         if (vidW <= 0 || vidH <= 0 || durMs <= 0) {
             status.text = t("ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ပြန်နှိပ်ပါ", "Video info isn't loaded yet. Wait a moment and tap again")
@@ -3527,17 +3589,26 @@ Format:
         tmp2.delete()
         File(filesDir, "fairuse.mp4").delete()
         val fade = fuFadeOn
+        val tight = fuTight && !spanFallback
+        fuAudioUse = null
         busy = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         status.text = t("Fairuse ပြကွက်တွေ ပြင်ဆင်နေသည်...", "Preparing Fairuse scenes...")
         worker.execute {
             val frames = HashMap<Int, File>()
             try {
-                val wavSec = maxOf(VideoMerger.durationSec(audioFile()), outSpans.last().end)
+                var outSpans: List<Seg> = outSpans0
+                var wavSec = maxOf((audioFile().length() - 44) / 88200.0, outSpans0.last().end)
                 val (srcStarts, srcEnds) = if (spanFallback) {
                     Pair(listOf(0.0), listOf(durMs / 1000.0))
                 } else {
-                    loadSrcTimes(outSpans, used)
+                    loadSrcTimes(outSpans0, used)
+                }
+                if (tight) {
+                    val (sp, wav) = tightenVoice(outSpans0)
+                    outSpans = sp
+                    fuAudioUse = wav
+                    wavSec = sp.last().end + 0.35
                 }
                 // segment slot ဆုံးချိန် = နောက် segment စချိန် (အသံဆုံးချိန် မဟုတ်)။
                 // အသံဆုံးချိန်နဲ့ တွက်ရင် narration မြန်နှုန်းကို ပိုတွက်မိပြီး scene လွဲတယ်။
@@ -3859,7 +3930,9 @@ Format:
                 runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
                     val out = File(filesDir, "fairuse.mp4")
                     out.delete()
-                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), audioFile(), out, 1.0, orientation = 0)
+                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), fuAudioUse ?: audioFile(), out, 1.0, orientation = 0)
+                    fuAudioUse?.delete()
+                    fuAudioUse = null
                     tmp1.delete()
                     tmp2.delete()
                     finishExport(out, t("Fairuse ဗီဒီယို ပြီးပါပြီ ✅", "Fairuse video is done ✅"))
