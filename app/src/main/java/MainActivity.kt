@@ -2064,12 +2064,12 @@ Format:
         }
         fun smallBtn(n: String, tint: Int, action: () -> Unit) = Button(this).apply {
             text = n
-            textSize = 13f
+            textSize = 11.5f
             minWidth = 0
             minimumWidth = 0
-            minHeight = dp(46)
-            minimumHeight = dp(46)
-            setPadding(dp(3), dp(8), dp(3), dp(8))
+            minHeight = dp(34)
+            minimumHeight = dp(34)
+            setPadding(dp(2), dp(4), dp(2), dp(4))
             if (tint != -1) glassBtn(this, tint, false)
             setOnClickListener { action() }
         }
@@ -2107,7 +2107,8 @@ Format:
             listOf(
                 smallBtn("Fairuse", 0xFF8E24AA.toInt()) { scrollToSection(12) },
                 smallBtn("Thumbnail", 0xFF00897B.toInt()) { openThumbPage(true) },
-                smallBtn("Filters", 0xFF039BE5.toInt()) { scrollToSection(13) }
+                smallBtn("Filters", 0xFF039BE5.toInt()) { scrollToSection(13) },
+                smallBtn(t("စာတန်းပြေး", "Scrolling text"), 0xFFE53935.toInt()) { scrollToSection(14) }
             )
         )
         targetRow = LinearLayout(this).apply {
