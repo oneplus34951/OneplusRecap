@@ -293,9 +293,12 @@ class MainActivity : Activity() {
         }
         val outLang = if (narr == 0) "Burmese" else langNames[langIdx()]
         val styleLine = if (narr != 0) {
-            "Write a $outLang recap narration of the whole video, in natural spoken $outLang that sounds good when read aloud by a text-to-speech voice. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
+            "Write a $outLang recap narration of the whole video, in natural spoken $outLang that sounds good when read aloud by a text-to-speech voice. Sound like a warm human storyteller telling the story to a friend, not like a list of events: use gentle, polite sentence endings and natural connecting words (for example the equivalent of 'at first...', 'then...', 'but...', 'in the end...') so each segment flows smoothly into the next. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
         } else {
-            "Write a Burmese recap narration of the whole video, in natural spoken Burmese that sounds good when read aloud. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
+            "Write a Burmese recap narration of the whole video, in natural spoken Burmese that sounds good when read aloud. Sound like a warm human storyteller telling the story to a friend, not like a list of events. " +
+                "Use polite, gentle Burmese sentence endings: write \"ပြောလိုက်ပါတယ်\", \"ရယ်မောလိုက်ပါတယ်\", \"စားလိုက်ပါတယ်\" instead of abrupt endings like \"ပြောလိုက်တယ်\", \"ရယ်မောလိုက်တယ်\", \"စားလိုက်တယ်\". " +
+                "Connect the story naturally with words such as \"အစပိုင်းမှာ…\", \"ထိုအချိန်မှာတော့…\", \"ဒါပေမဲ့…\", \"အဲဒီနောက်မှာတော့…\" and \"နောက်ဆုံးမှာတော့…\" where they fit, so each segment flows smoothly into the next instead of sounding like separate, choppy statements. " +
+                "Do not use the same connector in every segment, and do not add connectors just to fill time. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
         }
         // အသံထုတ်ချိန်မှာ segment အချိန်ကို speed နဲ့ စားထားလို့ (ဥပမာ speed 1.5 ဆို
         // 6 စက္ကန့် segment က အသံ 4 စက္ကန့်ပဲ ရတယ်) prompt စာပမာဏကို speed အလိုက်
@@ -744,10 +747,6 @@ Format:
         layout.addView(Button(this).apply {
             text = t("Gemini app ဆီ ဗီဒီယိုပို့မယ် (Resolution လျှော့ပြီး)", "Send video to Gemini app (reduced resolution)")
             setOnClickListener { shareVideoToGemini() }
-        })
-        layout.addView(Button(this).apply {
-            text = t("Gemini app ဆီ အသံပို့မယ် (ဗီဒီယိုကနေ)", "Send audio to Gemini app (from video)")
-            setOnClickListener { shareToGemini() }
         })
         layout.addView(Button(this).apply {
             text = t("Clipboard ကနေ JSON ထည့်မယ်", "Paste JSON from clipboard")
