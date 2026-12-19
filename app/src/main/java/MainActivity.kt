@@ -307,7 +307,7 @@ $langLine Use the speech as the main source. Use on-screen text only when nothin
 $styleLine
 
 Rules:
-- Split the narration into segments that follow the scenes of the video. Start a new segment every time the action, emotion, person or location on screen changes, so the narration always matches what is visible.
+- Split the narration into segments that follow the scenes of the video. Do not cut the video into equal chunks: segment lengths must differ according to the real scene changes, and each segment covers exactly one event. Start a new segment every time the action, emotion, person or location on screen changes, so the narration always matches what is visible.
 - Each segment is 4 to 9 seconds long.
 - "start" is the exact moment in the video when the action or emotion described in the text begins, and "end" is when it ends. For example, if the text says she gets angry, "start" must be the moment her anger becomes visible, not earlier or later.
 - The text of a segment must describe only what is happening on screen during that segment (the visible action and emotion), not events before or after it. Do not mention anything that is not visible yet. If several things happen in one segment, mention them in the same order they appear on screen.
@@ -727,6 +727,14 @@ Format:
         layout.addView(Button(this).apply {
             text = t("Clipboard ကနေ JSON ထည့်မယ်", "Paste JSON from clipboard")
             setOnClickListener { pasteJsonFromClipboard() }
+        })
+        layout.addView(Button(this).apply {
+            text = t("ပြကွက်အချိန် အလိုအလျောက် ညှိမယ် (scene cut)", "Auto-align times to scene cuts")
+            setOnClickListener { snapToCuts() }
+        })
+        layout.addView(Button(this).apply {
+            text = t("ညှိတာ ပြန်ဖျက်မယ် (JSON မူလပြန်)", "Undo alignment (restore original JSON)")
+            setOnClickListener { undoSnap() }
         })
         layout.addView(input)
         layout.addView(clearJsonBtn)
@@ -4059,6 +4067,142 @@ Format:
             putExtra(Intent.EXTRA_TITLE, pendingSave?.name ?: "recap.mp4")
         }
         startActivityForResult(intent, saveVideoCode)
+    }
+
+    private var jsonBeforeSnap: String? = null
+
+    // ဗီဒီယိုထဲက ပြကွက်ပြောင်းတဲ့ နေရာ (scene cut) ကို frame နှိုင်းယှဉ်ပြီး ရှာ၊
+    // Gemini ပေးတဲ့ start အချိန်ကို အနီးဆုံး cut ဆီ ရွှေ့ပေးတယ်။
+    private fun snapToCuts() {
+        val uri = videoUri
+        if (uri == null) {
+            status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
+            return
+        }
+        val segs = segments()
+        if (segs == null) {
+            status.text = t("JSON အရင်ထည့်ပါ", "Add the JSON first")
+            return
+        }
+        if (busy) return
+        if (durMs <= 0) {
+            status.text = t("ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပါ", "Video info isn't loaded yet. Wait a moment")
+            return
+        }
+        val raw = cleanInput()
+        val durSec = durMs / 1000.0
+        runJob(t("ပြကွက်ပြောင်းတဲ့နေရာ ရှာနေသည်...", "Finding scene cuts...")) {
+            val r = MediaMetadataRetriever()
+            r.setDataSource(this, uri)
+            val newStarts = DoubleArray(segs.size)
+            val changes = StringBuilder()
+            var moved = 0
+            try {
+                for ((i, s) in segs.withIndex()) {
+                    if (i == 0) {
+                        newStarts[0] = s.start
+                        continue
+                    }
+                    runOnUiThread {
+                        status.text = t("ပြကွက်ပြောင်းတဲ့နေရာ ရှာနေသည်... ${i + 1}/${segs.size}", "Finding scene cuts... ${i + 1}/${segs.size}")
+                    }
+                    val cut = findCut(r, s.start, s.start - 3.0, s.start + 6.0, durSec)
+                    var ns = cut ?: s.start
+                    if (ns <= newStarts[i - 1] + 1.5) ns = maxOf(s.start, newStarts[i - 1] + 1.5)
+                    newStarts[i] = ns
+                    if (Math.abs(ns - s.start) > 0.05) {
+                        moved++
+                        changes.append("${i + 1}: ${fmtSec(s.start)} → ${fmtSec(ns)}\n")
+                    }
+                }
+            } finally {
+                r.release()
+            }
+            val out = JSONArray()
+            for ((i, s) in segs.withIndex()) {
+                val contiguous = i < segs.size - 1 && Math.abs(s.end - segs[i + 1].start) < 0.05
+                var e = if (contiguous) newStarts[i + 1] else s.end
+                if (e <= newStarts[i] + 0.5) e = newStarts[i] + 0.5
+                out.put(JSONObject().put("start", Math.round(newStarts[i] * 10) / 10.0).put("end", Math.round(e * 10) / 10.0).put("text", s.text))
+            }
+            runOnUiThread {
+                jsonBeforeSnap = raw
+                input.setText(out.toString(1))
+            }
+            if (moved == 0) {
+                t("ရွှေ့စရာ cut မတွေ့ပါ (အချိန်တွေ မပြောင်းပါ)", "No clear cuts found (times unchanged)")
+            } else {
+                t(
+                    "ညှိပြီး ✅ segment $moved ခု ရွှေ့ထားပါတယ်\n$changes\nအသံကို ပြန်ထုတ်ပါ (အချိန်ပြောင်းလို့)",
+                    "Aligned ✅ $moved segments moved\n$changes\nGenerate the voice again (times changed)"
+                )
+            }
+        }
+    }
+
+    private fun fmtSec(v: Double) = String.format(Locale.US, "%.1f", v)
+
+    private fun undoSnap() {
+        val old = jsonBeforeSnap
+        if (old == null) {
+            status.text = t("ပြန်ယူစရာ မရှိပါ", "Nothing to undo")
+            return
+        }
+        input.setText(old)
+        jsonBeforeSnap = null
+        status.text = t("JSON မူလ ပြန်ထားပြီး ✅", "Original JSON restored ✅")
+    }
+
+    // [a, b] အတွင်းမှာ frame တစ်ခုနဲ့တစ်ခု အရမ်းကွာတဲ့ (ပြကွက်ပြောင်းတဲ့) အချိန်ကို ရှာ။ မရှိရင် null။
+    private fun findCut(r: MediaMetadataRetriever, around: Double, a: Double, b: Double, durSec: Double): Double? {
+        val from = maxOf(0.0, a)
+        val to = minOf(durSec - 0.2, b)
+        if (to - from < 0.6) return null
+        val step = 0.2
+        val times = ArrayList<Double>()
+        var x = from
+        while (x <= to) {
+            times.add(x)
+            x += step
+        }
+        var prev: FloatArray? = null
+        val diffs = ArrayList<Float>()
+        val diffAt = ArrayList<Double>()
+        for (tm in times) {
+            val bmp = r.getFrameAtTime(Math.round(tm * 1000) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST) ?: continue
+            val small = Bitmap.createScaledBitmap(bmp, 24, 24, true)
+            if (small !== bmp) bmp.recycle()
+            val px = IntArray(24 * 24)
+            small.getPixels(px, 0, 24, 0, 0, 24, 24)
+            small.recycle()
+            val g = FloatArray(px.size) { k ->
+                val c = px[k]
+                (0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF)) / 255f
+            }
+            val p = prev
+            if (p != null) {
+                var sum = 0f
+                for (k in g.indices) sum += Math.abs(g[k] - p[k])
+                diffs.add(sum / g.size)
+                diffAt.add(tm)
+            }
+            prev = g
+        }
+        if (diffs.size < 3) return null
+        val sorted = diffs.sorted()
+        val median = sorted[sorted.size / 2]
+        var best = -1
+        var bestScore = 0f
+        for (k in diffs.indices) {
+            val d = diffs[k]
+            if (d < 0.10f || d < 3f * median + 0.02f) continue
+            val score = d / (1f + 0.12f * Math.abs(diffAt[k] - around).toFloat())
+            if (score > bestScore) {
+                bestScore = score
+                best = k
+            }
+        }
+        return if (best >= 0) diffAt[best] else null
     }
 
     private fun parseJson() {
