@@ -144,13 +144,13 @@ class MainActivity : Activity() {
     private var promptLang = 0
     private var narr = 0
     private val enLocales = listOf(
-        java.util.Locale.US, java.util.Locale.UK, java.util.Locale("en", "IN"),
+        java.util.Locale.US,
         java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.KOREA, java.util.Locale.JAPAN, java.util.Locale("hi", "IN"), java.util.Locale("th", "TH"),
         java.util.Locale("ta", "IN"), java.util.Locale("bn", "IN"), java.util.Locale("vi", "VN")
     )
-    private val langNames = listOf("English", "English", "English", "Chinese", "Korean", "Japanese", "Hindi", "Thai", "Tamil", "Bengali", "Vietnamese")
+    private val langNames = listOf("English", "Chinese", "Korean", "Japanese", "Hindi", "Thai", "Tamil", "Bengali", "Vietnamese")
     private val langSamples = listOf(
-        "Hello. This is how this voice sounds.", "Hello. This is how this voice sounds.", "Hello. This is how this voice sounds.",
+        "Hello. This is how this voice sounds.",
         "你好，这是这个声音的效果。", "안녕하세요. 이 목소리는 이렇게 들립니다.",
         "こんにちは。これはこの声の聞こえ方です。", "नमस्ते। यह आवाज़ ऐसी सुनाई देती है।",
         "สวัสดี นี่คือเสียงของเสียงนี้",
@@ -159,7 +159,7 @@ class MainActivity : Activity() {
         "Xin chào. Đây là giọng nói này."
     )
     private val langRates = listOf(
-        "about 2 to 3 English words per second", "about 2 to 3 English words per second", "about 2 to 3 English words per second",
+        "about 2 to 3 English words per second",
         "about 4 to 5 Chinese characters per second", "about 4 to 5 Korean syllables per second",
         "about 6 to 7 Japanese characters per second", "about 2 to 3 Hindi words per second",
         "about 5 to 6 Thai syllables per second",
@@ -685,8 +685,6 @@ Format:
         val narrNames = listOf(
             t("မြန်မာ (ကိုယ့်အသံ)", "Myanmar (my own voice)"),
             t("English US (ဖုန်း TTS)", "English US (phone TTS)"),
-            t("English UK (ဖုန်း TTS)", "English UK (phone TTS)"),
-            t("English India (ဖုန်း TTS)", "English India (phone TTS)"),
             t("Chinese 中文 (ဖုန်း TTS)", "Chinese 中文 (phone TTS)"),
             t("Korean 한국어 (ဖုန်း TTS)", "Korean 한국어 (phone TTS)"),
             t("Japanese 日本語 (ဖုန်း TTS)", "Japanese 日本語 (phone TTS)"),
@@ -698,7 +696,7 @@ Format:
         )
         layout.addView(Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, narrNames)
-            setSelection(narr)
+            setSelection(narr.coerceIn(0, narrNames.size - 1))
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                     narr = pos
