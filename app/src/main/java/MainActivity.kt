@@ -46,7 +46,10 @@ import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.TextureOverlay
+import androidx.media3.transformer.AudioEncoderSettings
+import androidx.media3.transformer.Codec
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -54,6 +57,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import com.google.common.collect.ImmutableList
 import org.json.JSONObject
 import android.provider.MediaStore
@@ -732,6 +736,10 @@ Format:
             }
         })
         layout.addView(Button(this).apply {
+            text = t("Gemini app ဆီ ဗီဒီယိုပို့မယ် (Resolution လျှော့ပြီး)", "Send video to Gemini app (reduced resolution)")
+            setOnClickListener { shareVideoToGemini() }
+        })
+        layout.addView(Button(this).apply {
             text = t("Gemini app ဆီ အသံပို့မယ် (ဗီဒီယိုကနေ)", "Send audio to Gemini app (from video)")
             setOnClickListener { shareToGemini() }
         })
@@ -1000,6 +1008,155 @@ Format:
                 "အသံ ထုတ်ပြီး Gemini ကို ဖွင့်ပါပြီ ✅\nPrompt ကိုလည်း clipboard ထဲ ကူးထားပါတယ်။ Gemini မှာ prompt မပါရင် paste လုပ်ပြီး ပို့ပါ။ အဖြေ JSON ကို copy လုပ်ပြီး ပြန်လာပါ",
                 "Audio ready, Gemini opened ✅\nThe prompt is also on the clipboard. If the prompt is missing in Gemini, paste it and send. Copy the JSON answer, then come back"
             )
+        }
+    }
+
+    // Resolution လျှော့ထားတဲ့ ဗီဒီယိုကို Gallery (Movies/CineCut) ထဲ သိမ်းပြီး Uri ပြန်ပေးသည်။
+    // အရင် Gemini အတွက် ထုတ်ထားတဲ့ ဖိုင်အဟောင်းတွေကို ရှင်းပစ်သည် (နေရာမစားအောင်)။
+    private fun saveGeminiVideoToGallery(src: File): Uri {
+        try {
+            contentResolver.delete(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Video.Media.DISPLAY_NAME + " LIKE ?",
+                arrayOf("CineCut_gemini_%")
+            )
+        } catch (e: Throwable) {
+        }
+        val name = "CineCut_gemini_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/CineCut")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException(t("Gallery ထဲ မဖန်တီးနိုင်ပါ", "Couldn't create the Gallery entry"))
+        contentResolver.openOutputStream(uri)!!.use { o -> src.inputStream().use { it.copyTo(o) } }
+        val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+        contentResolver.update(uri, done, null, null)
+        return uri
+    }
+
+    // မူရင်းဗီဒီယိုက 100 MB ကျော်လို့ Gemini ကို တိုက်ရိုက်ပို့မရတဲ့အခါ:
+    // တိုတဲ့ဘက်ကို 480 အထိ လျှော့ပြီး bitrate ကိုလည်း ကြာချိန်အလိုက် ချိန်ကာ
+    // ဖိုင်အရွယ်ကို ~45 MB အောက်မှာ ထားသည်။ ပြီးရင် Gallery ထဲ Auto Save လုပ်ပြီး
+    // အဲဒီ Gallery ဖိုင်ကိုပဲ Prompt နဲ့အတူ Gemini app ဆီ တိုက်ရိုက်ပို့သည်။
+    // တိုက်ရိုက်ပို့မရရင်လည်း Gallery (Movies/CineCut) ကနေ ရွေးပို့နိုင်သည်။
+    private fun shareVideoToGemini() {
+        val video = videoUri
+        if (video == null) {
+            status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
+            return
+        }
+        if (busy) {
+            status.text = t("အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ", "Busy, please wait")
+            return
+        }
+        if (Build.VERSION.SDK_INT < 29) {
+            status.text = t("ဒီလုပ်ဆောင်ချက်က Android 10 နဲ့အထက် လိုပါတယ်", "This feature needs Android 10 or newer")
+            return
+        }
+        if (vidW <= 0 || vidH <= 0) {
+            status.text = t("ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ပြန်နှိပ်ပါ", "Video info isn't loaded yet. Wait a moment and tap again")
+            return
+        }
+        stopPlayer()
+        stopPlay()
+        // ဗီဒီယိုကိုယ်တိုင် ပို့တာမို့ audio-only prompt မဟုတ်ဘဲ ပုံမှန် video prompt ကို သုံးသည်
+        val promptText = buildGeminiPrompt(promptLang, false)
+        clipboardSet(promptText)
+        val scale = minOf(1.0, 480.0 / minOf(vidW, vidH))
+        val outW = maxOf(2, (vidW * scale).toInt() / 2 * 2)
+        val outH = maxOf(2, (vidH * scale).toInt() / 2 * 2)
+        val durSec = maxOf(durMs / 1000.0, 1.0)
+        // ~45 MB ပစ်မှတ်၊ အသံ 96 kbps နှုတ်ပြီး video bitrate ကို 0.5–2.5 Mbps အတွင်း ထားသည်
+        val videoBitrate = ((45_000_000.0 * 8 / durSec) - 96_000).toInt().coerceIn(500_000, 2_500_000)
+        val encoderFactory = DefaultEncoderFactory.Builder(this)
+            .setRequestedVideoEncoderSettings(
+                VideoEncoderSettings.Builder().setBitrate(videoBitrate).build()
+            )
+            .setRequestedAudioEncoderSettings(
+                AudioEncoderSettings.Builder().setBitrate(96_000).build()
+            )
+            .setEnableFallback(true)
+            .build()
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(video))
+            .setEffects(
+                Effects(
+                    emptyList<AudioProcessor>(),
+                    listOf<androidx.media3.common.Effect>(
+                        Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)
+                    )
+                )
+            )
+            .build()
+        val tmp = File(cacheDir, "gemini_video.mp4")
+        tmp.delete()
+        busy = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        status.text = t(
+            "Gemini အတွက် ဗီဒီယို လျှော့နေသည် (${outW}x${outH})... 0%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)",
+            "Reducing video for Gemini (${outW}x${outH})... 0%\n(Keep the phone screen on)"
+        )
+        try {
+            runTransformer(
+                t("Gemini အတွက် ဗီဒီယို လျှော့နေသည် (${outW}x${outH})...", "Reducing video for Gemini (${outW}x${outH})..."),
+                { it.start(item, tmp.absolutePath) },
+                {
+                    status.text = t("Gallery ထဲ သိမ်းနေသည်...", "Saving to Gallery...")
+                    worker.execute {
+                        try {
+                            val mb = tmp.length() / 1024.0 / 1024.0
+                            val saved = saveGeminiVideoToGallery(tmp)
+                            tmp.delete()
+                            runOnUiThread {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                busy = false
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "video/mp4"
+                                    putExtra(Intent.EXTRA_STREAM, saved)
+                                    putExtra(Intent.EXTRA_TEXT, promptText)
+                                    clipData = android.content.ClipData.newRawUri("", saved)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                val gem = Intent(send).setPackage("com.google.android.apps.bard")
+                                try {
+                                    startActivity(gem)
+                                    status.text = t(
+                                        "ဗီဒီယို လျှော့ပြီး Gemini ကို ဖွင့်ပါပြီ ✅ (${String.format(Locale.US, "%.1f", mb)} MB, ${outW}x${outH})\nGallery Movies/CineCut ထဲလည်း သိမ်းထားပါတယ်။ Prompt မပါရင် clipboard ကနေ paste လုပ်ပြီး ပို့ပါ။ အဖြေ JSON ကို copy လုပ်ပြီး ပြန်လာပါ",
+                                        "Reduced video ready, Gemini opened ✅ (${String.format(Locale.US, "%.1f", mb)} MB, ${outW}x${outH})\nAlso saved in Gallery Movies/CineCut. If the prompt is missing, paste it from clipboard and send. Copy the JSON answer, then come back"
+                                    )
+                                } catch (e: Exception) {
+                                    try {
+                                        startActivity(Intent.createChooser(send, "Gemini"))
+                                        status.text = t(
+                                            "ဗီဒီယို လျှော့ပြီးပါပြီ ✅ (${String.format(Locale.US, "%.1f", mb)} MB) Gallery Movies/CineCut ထဲ သိမ်းထားပါတယ်။ Gemini ကို ရွေးပြီး ပို့ပါ၊ Prompt မပါရင် clipboard ကနေ paste လုပ်ပါ",
+                                            "Reduced video ready ✅ (${String.format(Locale.US, "%.1f", mb)} MB), saved in Gallery Movies/CineCut. Choose Gemini to send it, and paste the prompt from clipboard if it is missing"
+                                        )
+                                    } catch (e2: Exception) {
+                                        status.text = t(
+                                            "ဗီဒီယို လျှော့ပြီး Gallery Movies/CineCut ထဲ သိမ်းပြီးပါပြီ ✅ (${String.format(Locale.US, "%.1f", mb)} MB)\nGemini app မှာ Gallery ကနေ အဲဒီဖိုင်ကို ရွေးပြီး Prompt ကို clipboard ကနေ paste လုပ်ပို့ပါ",
+                                            "Reduced video saved to Gallery Movies/CineCut ✅ (${String.format(Locale.US, "%.1f", mb)} MB)\nIn the Gemini app, pick that file from the Gallery and paste the prompt from clipboard"
+                                        )
+                                    }
+                                }
+                            }
+                        } catch (e: Throwable) {
+                            runOnUiThread {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                busy = false
+                                status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌\n${e.javaClass.simpleName}: ${e.message}")
+                            }
+                        }
+                    }
+                },
+                encoderFactory
+            )
+        } catch (e: Throwable) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            transformer = null
+            busy = false
+            status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌\n${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
@@ -3616,10 +3773,20 @@ Format:
     }
 
     // Transformer တစ်ခါ run ပြီး ပြီးရင် onDone ကို ခေါ်၊ progress ကို label နဲ့ပြ
-    private fun runTransformer(label: String, startIt: (Transformer) -> Unit, onDone: () -> Unit) {
-        val tf = Transformer.Builder(this)
+    private fun runTransformer(
+        label: String,
+        startIt: (Transformer) -> Unit,
+        onDone: () -> Unit,
+        encoderFactory: Codec.EncoderFactory? = null
+    ) {
+        val builder = Transformer.Builder(this)
             .setPortraitEncodingEnabled(true)
             .setVideoMimeType(MimeTypes.VIDEO_H264)
+        if (encoderFactory != null) {
+            builder.setAudioMimeType(MimeTypes.AUDIO_AAC)
+            builder.setEncoderFactory(encoderFactory)
+        }
+        val tf = builder
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     transformer = null
