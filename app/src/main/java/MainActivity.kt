@@ -186,7 +186,6 @@ class MainActivity : Activity() {
         isEn = prefs.getString("lang", "my") == "en"
         EditState.en = isEn
         loadStyle()
-        thumbFont = prefs.getString("thumb_font", "") ?: ""
         TtsEngine.migrateLegacyVoice(modelDir(), voiceFile())
         buildUi(true)
         showSplash()
@@ -294,10 +293,27 @@ class MainActivity : Activity() {
         } else {
             "Write a Burmese recap narration of the whole video, in natural spoken Burmese that sounds good when read aloud. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
         }
+        // အသံထုတ်ချိန်မှာ segment အချိန်ကို speed နဲ့ စားထားလို့ (ဥပမာ speed 1.5 ဆို
+        // 6 စက္ကန့် segment က အသံ 4 စက္ကန့်ပဲ ရတယ်) prompt စာပမာဏကို speed အလိုက်
+        // လျှော့မှ အသံက သဘာဝအမြန်နှုန်းနဲ့ ဖတ်နိုင်ပြီး scene နောက်မကျဘူး။
+        val speedText = String.format(java.util.Locale.US, "%.1f", speed)
         val lenLine = if (narr != 0) {
-            "Write enough text to fill about 90% of the segment time when read aloud (" + langRates[langIdx()] + "), not much shorter and not longer. Short sentences are better than long ones."
+            "The final narration plays at " + speedText + "x speed, so the reading time for a segment is its length divided by " +
+                speedText + " (a 6-second segment gives about " +
+                String.format(java.util.Locale.US, "%.1f", 6.0 / speed) +
+                " seconds of speech). Write only enough text to be read naturally in that shorter time (" +
+                langRates[langIdx()] + " of actual speech), never enough to fill the full segment length. " +
+                "Short sentences are better than long ones. Leaving a short pause is better than squeezing in more words."
         } else {
-            "Write enough Burmese text to fill about 90% of the segment time when read aloud, not much shorter and not longer. If little is happening, describe the visible details and emotion to fill the time naturally. Short sentences are better than long ones."
+            "The final narration plays at " + speedText + "x speed, so the reading time for a segment is its length divided by " +
+                speedText + " (a 6-second segment gives about " +
+                String.format(java.util.Locale.US, "%.1f", 6.0 / speed) +
+                " seconds of speech). Write at most about " +
+                String.format(java.util.Locale.US, "%.0f", 10.0 / speed) +
+                " Burmese characters per second of segment time (for example, a 6-second segment: at most about " +
+                Math.round(60.0 / speed) + " characters including spaces). " +
+                "Do not write enough to fill the full segment length, and do not add filler details just to fill time. " +
+                "Short sentences are better than long ones. Leaving a short pause is better than squeezing in more words."
         }
         val sample = if (narr != 0) langSamples[langIdx()] else "မြန်မာစာသား"
         return """$intro
@@ -307,20 +323,19 @@ $langLine Use the speech as the main source. Use on-screen text only when nothin
 $styleLine
 
 Rules:
-- Split the narration into segments that follow the scenes of the video. Do not cut the video into equal chunks: segment lengths must differ according to the real scene changes, and each segment covers exactly one event. Start a new segment every time the action, emotion, person or location on screen changes, so the narration always matches what is visible.
-- Each segment is 4 to 9 seconds long.
-- "start" is the exact moment in the video when the action or emotion described in the text begins, and "end" is when it ends. For example, if the text says she gets angry, "start" must be the moment her anger becomes visible, not earlier or later.
-- The text of a segment must describe only what is happening on screen during that segment (the visible action and emotion), not events before or after it. Do not mention anything that is not visible yet. If several things happen in one segment, mention them in the same order they appear on screen.
-- "start" and "end" are numbers in seconds (for example 12.5). Segments must not overlap and must follow in order.
+- Split the narration into segments that follow the scenes of the video. Each segment covers only ONE main action or emotion. Start a new segment every time the action, emotion, person or location on screen changes, so the narration always matches what is visible.
+- Each segment is 3 to 7 seconds long. Never combine two different actions or events in one segment; split them into separate segments instead. If one action lasts longer than 7 seconds, split it into consecutive segments that describe its visible progress step by step.
+- "start" is the exact moment in the video when the action or emotion described in the text first becomes visible, and "end" is when it ends or the next action begins. For example, if the text says she gets angry, "start" must be the moment her anger becomes visible, not earlier or later.
+- The text of a segment must describe only what is happening on screen during that segment (the visible action and emotion), not events before or after it. Do not mention an outcome, reaction or result before it is visible on screen. If several things happen in one segment, mention them in the same order they appear on screen, and make sure even the last words of the segment still match the scene at its "end" time. The narration must never run ahead of the picture.
+- "start" and "end" are numbers in seconds (for example 12.5). Segments must follow in order with no overlaps and no gaps: the "end" of one segment is the "start" of the next, covering the whole video from 0.0 to the end.
 - $lenLine
-- The narration should take about as long to read aloud as the segment lasts (end minus start). Do not write much less text than fits, and never more, so the voice finishes when the scene ends.
 - The "text" of every segment must be in $outLang only.
 - Output only a JSON array. No explanations, no markdown, no code fences.
 
 Format:
 [
-{"start": 0.0, "end": 8.0, "text": "$sample"},
-{"start": 8.0, "end": 18.5, "text": "$sample"}
+{"start": 0.0, "end": 5.0, "text": "$sample"},
+{"start": 5.0, "end": 10.5, "text": "$sample"}
 ]"""
     }
 
@@ -362,11 +377,7 @@ Format:
         b.isAllCaps = false
         b.stateListAnimator = null
         b.setTypeface(null, Typeface.BOLD)
-        if (pad) {
-            b.setPadding(dp(12), dp(3), dp(12), dp(3))
-            b.minHeight = dp(36)
-            b.minimumHeight = dp(36)
-        }
+        if (pad) b.setPadding(dp(14), dp(8), dp(14), dp(8))
         b.tag = "g"
     }
 
@@ -715,8 +726,8 @@ Format:
                 val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("prompt", buildGeminiPrompt(promptLang)))
                 status.text = t(
-                    "Prompt ကူးပြီးပါပြီ ✅ Gemini မှာ ဗီဒီယိုတင်ပြီး paste လုပ်ပါ",
-                    "Prompt copied ✅ Upload the video in Gemini and paste it"
+                    "Prompt ကူးပြီးပါပြီ ✅ (မြန်နှုန်း ${speed}x အတွက် ချိန်ထားပါတယ် — JSON ရပြီးမှ မြန်နှုန်း မပြောင်းပါနဲ့) Gemini မှာ ဗီဒီယိုတင်ပြီး paste လုပ်ပါ",
+                    "Prompt copied ✅ (timed for ${speed}x speed — do not change the speed after getting the JSON) Upload the video in Gemini and paste it"
                 )
             }
         })
@@ -727,14 +738,6 @@ Format:
         layout.addView(Button(this).apply {
             text = t("Clipboard ကနေ JSON ထည့်မယ်", "Paste JSON from clipboard")
             setOnClickListener { pasteJsonFromClipboard() }
-        })
-        layout.addView(Button(this).apply {
-            text = t("ပြကွက်အချိန် အလိုအလျောက် ညှိမယ် (scene cut)", "Auto-align times to scene cuts")
-            setOnClickListener { snapToCuts() }
-        })
-        layout.addView(Button(this).apply {
-            text = t("ညှိတာ ပြန်ဖျက်မယ် (JSON မူလပြန်)", "Undo alignment (restore original JSON)")
-            setOnClickListener { undoSnap() }
         })
         layout.addView(input)
         layout.addView(clearJsonBtn)
@@ -765,14 +768,6 @@ Format:
             text = t("Fade out သုံးမယ် (ပြကွက်အဆုံးမှာ)", "Use fade out (at the end of each scene)")
             isChecked = fuFadeOn
             setOnCheckedChangeListener { _, c -> fuFadeOn = c }
-        })
-        layout.addView(CheckBox(this).apply {
-            text = t(
-                "အသံပြီးတာနဲ့ ပြကွက်ပြောင်းမယ် (အသံကြား အပေါက်တွေ ဖယ်)",
-                "Switch scene as soon as the voice ends (remove silent gaps)"
-            )
-            isChecked = fuTight
-            setOnCheckedChangeListener { _, c -> fuTight = c }
         })
         layout.addView(Button(this).apply {
             text = t("Fairuse နဲ့ ထုတ်မယ်", "Export with Fairuse")
@@ -833,7 +828,6 @@ Format:
             if (lp.bottomMargin < dp(5)) lp.bottomMargin = dp(5)
             child.layoutParams = lp
         }
-        frameSections(layout)
         scroll = ScrollView(this)
         scroll.addView(layout)
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -2072,12 +2066,12 @@ Format:
         }
         fun smallBtn(n: String, tint: Int, action: () -> Unit) = Button(this).apply {
             text = n
-            textSize = 11.5f
+            textSize = 10f
             minWidth = 0
             minimumWidth = 0
-            minHeight = dp(34)
-            minimumHeight = dp(34)
-            setPadding(dp(2), dp(4), dp(2), dp(4))
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(dp(2), dp(3), dp(2), dp(3))
             if (tint != -1) glassBtn(this, tint, false)
             setOnClickListener { action() }
         }
@@ -2115,8 +2109,7 @@ Format:
             listOf(
                 smallBtn("Fairuse", 0xFF8E24AA.toInt()) { scrollToSection(12) },
                 smallBtn("Thumbnail", 0xFF00897B.toInt()) { openThumbPage(true) },
-                smallBtn("Filters", 0xFF039BE5.toInt()) { scrollToSection(13) },
-                smallBtn(t("စာတန်းပြေး", "Scrolling text"), 0xFFE53935.toInt()) { scrollToSection(14) }
+                smallBtn("Filters", 0xFF039BE5.toInt()) { scrollToSection(13) }
             )
         )
         targetRow = LinearLayout(this).apply {
@@ -2129,51 +2122,9 @@ Format:
         paintTargets()
     }
 
-    private val gold = 0xFFF0B000.toInt()
-
-    // အပိုင်း (━━ ခေါင်းစဉ် ━━) တစ်ခုချင်းကို App logo ရွှေဝါရောင် ဘောင်နဲ့ ခတ်ပေးတယ်
-    private fun frameSections(layout: LinearLayout) {
-        val kids = ArrayList<View>()
-        for (i in 0 until layout.childCount) kids.add(layout.getChildAt(i))
-        fun isHeader(v: View) =
-            (v is TextView && v !is Button && v.text.startsWith("━━")) || v === sectionViews[9] || v === sectionViews[10]
-        layout.removeAllViews()
-        var cur: LinearLayout? = null
-        for (v in kids) {
-            if (cur == null || isHeader(v)) {
-                cur = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(14).toFloat()
-                        setStroke(dp(3), gold)
-                        setColor(0x33000000)
-                    }
-                    setPadding(dp(10), dp(6), dp(10), dp(10))
-                }
-                layout.addView(
-                    cur,
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { setMargins(dp(4), dp(8), dp(4), dp(8)) }
-                )
-            }
-            if (isHeader(v) && v is TextView) v.setPadding(0, dp(4), 0, dp(8))
-            cur.addView(v)
-        }
-    }
-
     private fun scrollToSection(i: Int) {
         val v = sectionViews[i] ?: return
-        scroll.post {
-            // အပိုင်းတွေကို ဘောင်ထဲ ထည့်ထားလို့ container တစ်ခုချင်းရဲ့ top ကိုပါ ပေါင်းတွက်
-            var y = 0
-            var p: View = v
-            while (p.parent is View && p.parent !== scroll) {
-                y += p.top
-                p = p.parent as View
-            }
-            scroll.smoothScrollTo(0, maxOf(0, y - 8))
-        }
+        scroll.post { scroll.smoothScrollTo(0, maxOf(0, v.top - 8)) }
     }
 
     private fun paintTargets() {
@@ -3175,7 +3126,6 @@ Format:
     private var thumbTitles: List<String> = emptyList()
     private var thumbTitle = ""
     private var thumbShowLogo = true
-    private var thumbFont = ""
     private var thumbLogoCx = 0.88f
     private var thumbLogoCy = 0.12f
     private var thumbLogoSize = 0.16f
@@ -3240,7 +3190,6 @@ Format:
             logoCy = thumbLogoCy
             logoSize = thumbLogoSize
             title = thumbTitle
-            titleTypeface = loadFont(thumbFont)
             frame = thumbSelected.firstOrNull()?.let { thumbFrames.getOrNull(it) }
                 ?: thumbFrames.firstOrNull()
             onLogoMoved = {
@@ -3293,34 +3242,6 @@ Format:
             })
         }
         layout.addView(thumbTitleInput)
-        // App မှာ ထည့်ထားပြီးသား ဖောင့်တွေကိုပဲ သုံးမယ် (စာတန်းအပိုင်းက ဖောင့်စာရင်း)
-        layout.addView(Button(this).apply {
-            text = t("Fonts", "Fonts") + ": " + (if (thumbFont.isEmpty()) t("ဖုန်းရဲ့ ပုံမှန်", "Phone default") else thumbFont)
-            glassBtn(this, 0xFF00897B.toInt())
-            setOnClickListener {
-                val names = listOf(t("ဖုန်းရဲ့ ပုံမှန်ဖောင့်", "Phone default font")) + fontNames
-                var chosen = fontNames.indexOf(thumbFont).let { if (it >= 0) it + 1 else 0 }
-                if (fontNames.isEmpty()) {
-                    status.text = t(
-                        "App ထဲ ဖောင့် မရှိသေးပါ — စာတန်း အပိုင်းမှာ ဖောင့်ဖိုင် အရင်ထည့်ပါ",
-                        "No fonts in the app yet — add a font file in the Subtitle section first"
-                    )
-                }
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(t("Thumbnail ခေါင်းစဉ် ဖောင့်", "Thumbnail title font"))
-                    .setSingleChoiceItems(names.toTypedArray(), chosen) { _, which ->
-                        chosen = which
-                        thumbFont = if (which > 0) fontNames[which - 1] else ""
-                        prefs.edit().putString("thumb_font", thumbFont).apply()
-                        thumbView.titleTypeface = loadFont(thumbFont)
-                        thumbView.invalidate()
-                    }
-                    .setPositiveButton("OK") { _, _ ->
-                        text = t("Fonts", "Fonts") + ": " + (if (thumbFont.isEmpty()) t("ဖုန်းရဲ့ ပုံမှန်", "Phone default") else thumbFont)
-                    }
-                    .show()
-            }
-        })
         layout.addView(CheckBox(this).apply {
             text = t("Logo ထည့်မယ် (ပုံပေါ်မှာ လက်နဲ့ ဆွဲရွှေ့နိုင်)", "Add logo (drag it on the picture)")
             isChecked = thumbShowLogo
@@ -3492,7 +3413,7 @@ Format:
     private fun saveThumbDraft() {
         val bmp = ThumbUtil.compose(
             thumbRatio, thumbView.frame, edit.logo, thumbShowLogo,
-            thumbLogoCx, thumbLogoCy, thumbLogoSize, thumbTitle, loadFont(thumbFont)
+            thumbLogoCx, thumbLogoCy, thumbLogoSize, thumbTitle
         )
         worker.execute {
             val uri = saveBitmapToGallery(bmp, "thumbnail_${System.currentTimeMillis()}.jpg", false)
@@ -3585,60 +3506,6 @@ Format:
     }
 
     private var fuFadeOn = true
-    private var fuTight = true
-    private var fuAudioUse: File? = null
-
-    // voice segment တစ်ခုချင်းရဲ့ အသံပိုင်းကိုပဲ ဖြတ်ယူပြီး အကြားအပေါက် (JSON အချိန်ကြောင့် ဖြစ်တဲ့ တိတ်ဆိတ်ချိန်) ကို
-    // ဖယ်ကာ ဆက်ထားတယ်။ ဒါကြောင့် အသံပြောပြီးတာနဲ့ နောက် scene ကို ချက်ချင်း ပြောင်းလို့ရတယ်။
-    // return = (အသံအသစ်ပေါ်က segment အချိန်များ, အသံဖိုင်အသစ်)
-    private fun tightenVoice(spans: List<Seg>): Pair<List<Seg>, File> {
-        val rate = 44100
-        val bps = 2
-        val bytesPerSec = (rate * bps).toDouble()
-        val pad = 0.35
-        val tail = 0.05
-        val src = audioFile()
-        val total = maxOf(0L, src.length() - 44)
-        val outF = File(cacheDir, "fairuse_voice.wav")
-        outF.delete()
-        val res = ArrayList<Seg>()
-        var cur = 0.0
-        var dataBytes = 0L
-        val header = ByteArray(44)
-        java.io.RandomAccessFile(src, "r").use { raf ->
-            raf.readFully(header)
-            java.io.FileOutputStream(outF).use { fo ->
-                fo.write(header)
-                val padBytes = ByteArray((Math.round(pad * rate) * bps).toInt())
-                for (sp in spans) {
-                    val b0 = (Math.round(sp.start * rate) * bps).coerceIn(0L, total)
-                    val b1 = (Math.round((sp.end + tail) * rate) * bps).coerceIn(b0, total)
-                    val len = (b1 - b0).toInt()
-                    val buf = ByteArray(len)
-                    raf.seek(44 + b0)
-                    raf.readFully(buf)
-                    fo.write(buf)
-                    fo.write(padBytes)
-                    val dur = len / bytesPerSec
-                    res.add(Seg(cur, cur + dur, sp.text))
-                    cur += dur + pad
-                    dataBytes += len + padBytes.size
-                }
-            }
-        }
-        // WAV header ရဲ့ အရွယ်အစားနှစ်ခုကို ပြင်
-        java.io.RandomAccessFile(outF, "rw").use { w ->
-            fun le(v: Long) = byteArrayOf(
-                (v and 0xFF).toByte(), ((v shr 8) and 0xFF).toByte(),
-                ((v shr 16) and 0xFF).toByte(), ((v shr 24) and 0xFF).toByte()
-            )
-            w.seek(4)
-            w.write(le(36 + dataBytes))
-            w.seek(40)
-            w.write(le(dataBytes))
-        }
-        return Pair(res, outF)
-    }
 
     // Fairuse: Scene1 ရုပ်အရှင်→ပုံသေ zoom၊ Scene2 slow motion→ပုံသေ၊ Scene3 Flip ရုပ်အရှင်→ပုံသေ zoom (scene တိုင်း fade)
     // အဆင့် ၁: ပြကွက်တွေကို ဆက်ပေါင်း၊ အဆင့် ၂: logo/စာတန်း/fade ကို zoom မလိုက်အောင် နောက်မှ အပေါ်ကတင်
@@ -3653,13 +3520,14 @@ Format:
             status.text = t("ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ", "Generate the voice first")
             return
         }
-        var outSpans0 = loadOutSpans()
+        var outSpans = loadOutSpans()
         // segment အချိန် မရှိရင်လည်း (JSON မပါဘဲ အသံထုတ်ထားတာ) အသံတစ်ပိုင်းလုံးကို
         // ဗီဒီယိုတစ်ပိုင်းလုံးနဲ့ ညှိပြီး Fairuse ထုတ်လို့ရအောင် fallback လုပ်တယ်
-        val spanFallback = outSpans0.isEmpty()
+        val spanFallback = outSpans.isEmpty()
         if (spanFallback) {
-            val wavDur = maxOf((audioFile().length() - 44) / 88200.0, 0.1)
-            outSpans0 = listOf(Seg(0.0, wavDur, ""))
+            // header က sample rate အတိုင်း တွက်ရမယ် (F5/Nara 24 kHz၊ အဟောင်း TTS 44.1 kHz)
+            val wavDur = maxOf(VideoMerger.durationSec(audioFile()), 0.1)
+            outSpans = listOf(Seg(0.0, wavDur, ""))
         }
         if (vidW <= 0 || vidH <= 0 || durMs <= 0) {
             status.text = t("ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ပြန်နှိပ်ပါ", "Video info isn't loaded yet. Wait a moment and tap again")
@@ -3676,26 +3544,17 @@ Format:
         tmp2.delete()
         File(filesDir, "fairuse.mp4").delete()
         val fade = fuFadeOn
-        val tight = fuTight && !spanFallback
-        fuAudioUse = null
         busy = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         status.text = t("Fairuse ပြကွက်တွေ ပြင်ဆင်နေသည်...", "Preparing Fairuse scenes...")
         worker.execute {
             val frames = HashMap<Int, File>()
             try {
-                var outSpans: List<Seg> = outSpans0
-                var wavSec = maxOf((audioFile().length() - 44) / 88200.0, outSpans0.last().end)
+                val wavSec = maxOf(VideoMerger.durationSec(audioFile()), outSpans.last().end)
                 val (srcStarts, srcEnds) = if (spanFallback) {
                     Pair(listOf(0.0), listOf(durMs / 1000.0))
                 } else {
-                    loadSrcTimes(outSpans0, used)
-                }
-                if (tight) {
-                    val (sp, wav) = tightenVoice(outSpans0)
-                    outSpans = sp
-                    fuAudioUse = wav
-                    wavSec = sp.last().end + 0.35
+                    loadSrcTimes(outSpans, used)
                 }
                 // segment slot ဆုံးချိန် = နောက် segment စချိန် (အသံဆုံးချိန် မဟုတ်)။
                 // အသံဆုံးချိန်နဲ့ တွက်ရင် narration မြန်နှုန်းကို ပိုတွက်မိပြီး scene လွဲတယ်။
@@ -4017,9 +3876,7 @@ Format:
                 runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
                     val out = File(filesDir, "fairuse.mp4")
                     out.delete()
-                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), fuAudioUse ?: audioFile(), out, 1.0, orientation = 0)
-                    fuAudioUse?.delete()
-                    fuAudioUse = null
+                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), audioFile(), out, 1.0, orientation = 0)
                     tmp1.delete()
                     tmp2.delete()
                     finishExport(out, t("Fairuse ဗီဒီယို ပြီးပါပြီ ✅", "Fairuse video is done ✅"))
@@ -4067,142 +3924,6 @@ Format:
             putExtra(Intent.EXTRA_TITLE, pendingSave?.name ?: "recap.mp4")
         }
         startActivityForResult(intent, saveVideoCode)
-    }
-
-    private var jsonBeforeSnap: String? = null
-
-    // ဗီဒီယိုထဲက ပြကွက်ပြောင်းတဲ့ နေရာ (scene cut) ကို frame နှိုင်းယှဉ်ပြီး ရှာ၊
-    // Gemini ပေးတဲ့ start အချိန်ကို အနီးဆုံး cut ဆီ ရွှေ့ပေးတယ်။
-    private fun snapToCuts() {
-        val uri = videoUri
-        if (uri == null) {
-            status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
-            return
-        }
-        val segs = segments()
-        if (segs == null) {
-            status.text = t("JSON အရင်ထည့်ပါ", "Add the JSON first")
-            return
-        }
-        if (busy) return
-        if (durMs <= 0) {
-            status.text = t("ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပါ", "Video info isn't loaded yet. Wait a moment")
-            return
-        }
-        val raw = cleanInput()
-        val durSec = durMs / 1000.0
-        runJob(t("ပြကွက်ပြောင်းတဲ့နေရာ ရှာနေသည်...", "Finding scene cuts...")) {
-            val r = MediaMetadataRetriever()
-            r.setDataSource(this, uri)
-            val newStarts = DoubleArray(segs.size)
-            val changes = StringBuilder()
-            var moved = 0
-            try {
-                for ((i, s) in segs.withIndex()) {
-                    if (i == 0) {
-                        newStarts[0] = s.start
-                        continue
-                    }
-                    runOnUiThread {
-                        status.text = t("ပြကွက်ပြောင်းတဲ့နေရာ ရှာနေသည်... ${i + 1}/${segs.size}", "Finding scene cuts... ${i + 1}/${segs.size}")
-                    }
-                    val cut = findCut(r, s.start, s.start - 3.0, s.start + 6.0, durSec)
-                    var ns = cut ?: s.start
-                    if (ns <= newStarts[i - 1] + 1.5) ns = maxOf(s.start, newStarts[i - 1] + 1.5)
-                    newStarts[i] = ns
-                    if (Math.abs(ns - s.start) > 0.05) {
-                        moved++
-                        changes.append("${i + 1}: ${fmtSec(s.start)} → ${fmtSec(ns)}\n")
-                    }
-                }
-            } finally {
-                r.release()
-            }
-            val out = JSONArray()
-            for ((i, s) in segs.withIndex()) {
-                val contiguous = i < segs.size - 1 && Math.abs(s.end - segs[i + 1].start) < 0.05
-                var e = if (contiguous) newStarts[i + 1] else s.end
-                if (e <= newStarts[i] + 0.5) e = newStarts[i] + 0.5
-                out.put(JSONObject().put("start", Math.round(newStarts[i] * 10) / 10.0).put("end", Math.round(e * 10) / 10.0).put("text", s.text))
-            }
-            runOnUiThread {
-                jsonBeforeSnap = raw
-                input.setText(out.toString(1))
-            }
-            if (moved == 0) {
-                t("ရွှေ့စရာ cut မတွေ့ပါ (အချိန်တွေ မပြောင်းပါ)", "No clear cuts found (times unchanged)")
-            } else {
-                t(
-                    "ညှိပြီး ✅ segment $moved ခု ရွှေ့ထားပါတယ်\n$changes\nအသံကို ပြန်ထုတ်ပါ (အချိန်ပြောင်းလို့)",
-                    "Aligned ✅ $moved segments moved\n$changes\nGenerate the voice again (times changed)"
-                )
-            }
-        }
-    }
-
-    private fun fmtSec(v: Double) = String.format(Locale.US, "%.1f", v)
-
-    private fun undoSnap() {
-        val old = jsonBeforeSnap
-        if (old == null) {
-            status.text = t("ပြန်ယူစရာ မရှိပါ", "Nothing to undo")
-            return
-        }
-        input.setText(old)
-        jsonBeforeSnap = null
-        status.text = t("JSON မူလ ပြန်ထားပြီး ✅", "Original JSON restored ✅")
-    }
-
-    // [a, b] အတွင်းမှာ frame တစ်ခုနဲ့တစ်ခု အရမ်းကွာတဲ့ (ပြကွက်ပြောင်းတဲ့) အချိန်ကို ရှာ။ မရှိရင် null။
-    private fun findCut(r: MediaMetadataRetriever, around: Double, a: Double, b: Double, durSec: Double): Double? {
-        val from = maxOf(0.0, a)
-        val to = minOf(durSec - 0.2, b)
-        if (to - from < 0.6) return null
-        val step = 0.2
-        val times = ArrayList<Double>()
-        var x = from
-        while (x <= to) {
-            times.add(x)
-            x += step
-        }
-        var prev: FloatArray? = null
-        val diffs = ArrayList<Float>()
-        val diffAt = ArrayList<Double>()
-        for (tm in times) {
-            val bmp = r.getFrameAtTime(Math.round(tm * 1000) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST) ?: continue
-            val small = Bitmap.createScaledBitmap(bmp, 24, 24, true)
-            if (small !== bmp) bmp.recycle()
-            val px = IntArray(24 * 24)
-            small.getPixels(px, 0, 24, 0, 0, 24, 24)
-            small.recycle()
-            val g = FloatArray(px.size) { k ->
-                val c = px[k]
-                (0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF)) / 255f
-            }
-            val p = prev
-            if (p != null) {
-                var sum = 0f
-                for (k in g.indices) sum += Math.abs(g[k] - p[k])
-                diffs.add(sum / g.size)
-                diffAt.add(tm)
-            }
-            prev = g
-        }
-        if (diffs.size < 3) return null
-        val sorted = diffs.sorted()
-        val median = sorted[sorted.size / 2]
-        var best = -1
-        var bestScore = 0f
-        for (k in diffs.indices) {
-            val d = diffs[k]
-            if (d < 0.10f || d < 3f * median + 0.02f) continue
-            val score = d / (1f + 0.12f * Math.abs(diffAt[k] - around).toFloat())
-            if (score > bestScore) {
-                bestScore = score
-                best = k
-            }
-        }
-        return if (best >= 0) diffAt[best] else null
     }
 
     private fun parseJson() {
