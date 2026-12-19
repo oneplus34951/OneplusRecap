@@ -3508,7 +3508,8 @@ Format:
         // ဗီဒီယိုတစ်ပိုင်းလုံးနဲ့ ညှိပြီး Fairuse ထုတ်လို့ရအောင် fallback လုပ်တယ်
         val spanFallback = outSpans.isEmpty()
         if (spanFallback) {
-            val wavDur = maxOf((audioFile().length() - 44) / 88200.0, 0.1)
+            // header က sample rate အတိုင်း တွက်ရမယ် (F5/Nara 24 kHz၊ အဟောင်း TTS 44.1 kHz)
+            val wavDur = maxOf(VideoMerger.durationSec(audioFile()), 0.1)
             outSpans = listOf(Seg(0.0, wavDur, ""))
         }
         if (vidW <= 0 || vidH <= 0 || durMs <= 0) {
@@ -3532,7 +3533,7 @@ Format:
         worker.execute {
             val frames = HashMap<Int, File>()
             try {
-                val wavSec = maxOf((audioFile().length() - 44) / 88200.0, outSpans.last().end)
+                val wavSec = maxOf(VideoMerger.durationSec(audioFile()), outSpans.last().end)
                 val (srcStarts, srcEnds) = if (spanFallback) {
                     Pair(listOf(0.0), listOf(durMs / 1000.0))
                 } else {
