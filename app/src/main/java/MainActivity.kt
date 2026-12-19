@@ -117,6 +117,7 @@ class MainActivity : Activity() {
     private val edit = EditState()
     private val syncers = ArrayList<() -> Unit>()
     private lateinit var targetRow: View
+    private lateinit var segmentBox: LinearLayout
     private val targetBtns = ArrayList<Button>()
     private val style = SubStyle()
     private lateinit var preview: SubPreview
@@ -381,13 +382,20 @@ Format:
         b.isAllCaps = false
         b.stateListAnimator = null
         b.setTypeface(null, Typeface.BOLD)
-        if (pad) b.setPadding(dp(14), dp(8), dp(14), dp(8))
-        b.tag = "g"
+        if (pad) b.setPadding(dp(10), dp(6), dp(10), dp(6))
+        if (b.tag != "preview") b.tag = "g"
     }
 
     private fun applyGlass(v: View) {
         if (v is Button) {
-            if (v.tag != "g") glassBtn(v, glassTints[glassIdx++ % glassTints.size])
+            if (v.tag == "preview") {
+                // Preview အောက် ခလုတ်တွေက ကြီးထားတဲ့အတိုင်း ထားမယ်
+            } else {
+                if (v.tag != "g") glassBtn(v, glassTints[glassIdx++ % glassTints.size])
+                if (v.textSize / resources.displayMetrics.scaledDensity > 12.5f) v.textSize = 12.5f
+                v.minHeight = 0
+                v.minimumHeight = 0
+            }
         } else if (v is EditText) {
             v.background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
@@ -506,6 +514,11 @@ Format:
             }
             minLines = 4
             gravity = Gravity.TOP
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) { refreshSegmentFrames() }
+            })
         }
         val modelBtn = Button(this).apply {
             text = t("Model zip ရွေးမယ်", "Choose model zip")
@@ -550,13 +563,12 @@ Format:
             setOnClickListener { downloadF5Pack() }
         }
         val f5Script = TextView(this).apply {
-            text = t("F5 အတွက် အောက်ကစာကို ပုံမှန်အသံနဲ့ ဖတ်သွင်းပါ:\n" +
-                "မင်္ဂလာပါ။ ကျွန်တော်က စိုးမင်းဦး ဖြစ်ပါတယ်။ ဒီနေ့ ဇာတ်လမ်းအကျဉ်းလေးကို စတင်လိုက်ကြရအောင်။",
-                "For F5, record the Burmese script shown in Myanmar mode.")
+            text = t("ကိုယ်ပိုင်အသံ ၁၀-၁၅ စက္ကန့် Voice clone အတွက် Voice clone အသံသွင်းမယ်ကိုနှိပ်ပါ",
+                "For your own voice (10-15 seconds) for Voice clone, tap Voice clone record.")
             textSize = 14f
         }
         val f5RecBtn = Button(this).apply {
-            text = t("F5 အတွက် အသံသွင်းမယ်", "Record for F5")
+            text = t("Voice clone အတွက်အသံသွင်းမယ်", "Voice clone record")
             setOnClickListener { toggleF5Record() }
         }
         f5RecordBtn = f5RecBtn
@@ -748,6 +760,8 @@ Format:
             setOnClickListener { pasteJsonFromClipboard() }
         })
         layout.addView(input)
+        segmentBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        layout.addView(segmentBox)
         layout.addView(clearJsonBtn)
         sectionViews[10] = f5Label
         layout.addView(f5Label)
@@ -1252,7 +1266,7 @@ Format:
             }
             if (f5RecordMode) {
                 f5RecordMode = false
-                f5RecordBtn?.text = t("F5 အတွက် အသံသွင်းမယ်", "Record for F5")
+                f5RecordBtn?.text = t("Voice clone အတွက်အသံသွင်းမယ်", "Voice clone record")
                 saveF5Ref(samples)
             } else {
                 cloneAndPreview { samples }
@@ -2222,12 +2236,13 @@ Format:
         }
         fun smallBtn(n: String, tint: Int, action: () -> Unit) = Button(this).apply {
             text = n
-            textSize = 10f
+            textSize = 11.5f
             minWidth = 0
             minimumWidth = 0
-            minHeight = 0
-            minimumHeight = 0
-            setPadding(dp(2), dp(3), dp(2), dp(3))
+            minHeight = dp(44)
+            minimumHeight = dp(44)
+            tag = "preview"
+            setPadding(dp(2), dp(6), dp(2), dp(6))
             if (tint != -1) glassBtn(this, tint, false)
             setOnClickListener { action() }
         }
@@ -2265,7 +2280,8 @@ Format:
             listOf(
                 smallBtn("Fairuse", 0xFF8E24AA.toInt()) { scrollToSection(12) },
                 smallBtn("Thumbnail", 0xFF00897B.toInt()) { openThumbPage(true) },
-                smallBtn("Filters", 0xFF039BE5.toInt()) { scrollToSection(13) }
+                smallBtn("Filters", 0xFF039BE5.toInt()) { scrollToSection(13) },
+                smallBtn(t("စာတန်းပြေး", "Scrolling text"), 0xFF6A1B9A.toInt()) { scrollToSection(14) }
             )
         )
         targetRow = LinearLayout(this).apply {
@@ -3129,6 +3145,7 @@ Format:
             return
         }
         input.setText("")
+        refreshSegmentFrames()
         prefs.edit().remove("input").apply()
         sampleText = t("စာတန်း နမူနာ", "Sample subtitle")
         preview.sample = sampleText
@@ -4090,6 +4107,46 @@ Format:
             putExtra(Intent.EXTRA_TITLE, pendingSave?.name ?: "recap.mp4")
         }
         startActivityForResult(intent, saveVideoCode)
+    }
+
+    // Segment တစ်ခုချင်းစီကို ရွှေဝါရောင်ဘောင်နဲ့ သီးသန့်ကွက်လေးတွေအဖြစ် ပြသည်
+    private fun refreshSegmentFrames() {
+        if (!::segmentBox.isInitialized) return
+        segmentBox.removeAllViews()
+        val arr = try {
+            JSONArray(cleanInput())
+        } catch (e: Exception) {
+            return
+        }
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val start = o.optDouble("start", 0.0)
+            val end = o.optDouble("end", 0.0)
+            val text = o.optString("text")
+            val card = TextView(this).apply {
+                this.text = "${i + 1}.  $start - $end\n$text"
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                setShadowLayer(6f, 0f, 2f, 0xFF000000.toInt())
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                tag = "keep"
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(0x40000000)
+                    setStroke(dp(2), 0xFFFFC107.toInt())
+                }
+            }
+            segmentBox.addView(
+                card,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(4)
+                    bottomMargin = dp(4)
+                }
+            )
+        }
     }
 
     private fun parseJson() {
