@@ -22,6 +22,7 @@ class ThumbnailView(context: Context) : View(context) {
     var logoCy = 0.12f
     var logoSize = 0.16f   // အကျယ်ရဲ့ အချိုး
     var title = ""
+    var titleTypeface: Typeface? = null
     var ratioIdx = 0       // 0=16:9, 1=9:16, 2=1:1
     var onLogoMoved: (() -> Unit)? = null
 
@@ -43,7 +44,7 @@ class ThumbnailView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        drawThumb(canvas, width, height, frame, logo, showLogo, logoCx, logoCy, logoSize, title)
+        drawThumb(canvas, width, height, frame, logo, showLogo, logoCx, logoCy, logoSize, title, titleTypeface)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -76,7 +77,8 @@ class ThumbnailView(context: Context) : View(context) {
 fun drawThumb(
     canvas: Canvas, w: Int, h: Int,
     frame: Bitmap?, logo: Bitmap?, showLogo: Boolean,
-    logoCx: Float, logoCy: Float, logoSize: Float, title: String
+    logoCx: Float, logoCy: Float, logoSize: Float, title: String,
+    titleTypeface: Typeface? = null
 ) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     paint.color = 0xFF222222.toInt()
@@ -100,7 +102,7 @@ fun drawThumb(
         paint.shader = null
         // ခေါင်းစဉ် စာသား (အဖြူ၊ အနက်အနားသတ်)
         val tp = Paint(Paint.ANTI_ALIAS_FLAG)
-        tp.typeface = Typeface.DEFAULT_BOLD
+        tp.typeface = titleTypeface ?: Typeface.DEFAULT_BOLD
         tp.textAlign = Paint.Align.CENTER
         var size = w * 0.075f
         tp.textSize = size
@@ -156,11 +158,12 @@ object ThumbUtil {
 
     fun compose(
         ratioIdx: Int, frame: Bitmap?, logo: Bitmap?, showLogo: Boolean,
-        logoCx: Float, logoCy: Float, logoSize: Float, title: String
+        logoCx: Float, logoCy: Float, logoSize: Float, title: String,
+        titleTypeface: Typeface? = null
     ): Bitmap {
         val (w, h) = outSize(ratioIdx)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        drawThumb(Canvas(bmp), w, h, frame, logo, showLogo, logoCx, logoCy, logoSize, title)
+        drawThumb(Canvas(bmp), w, h, frame, logo, showLogo, logoCx, logoCy, logoSize, title, titleTypeface)
         return bmp
     }
 

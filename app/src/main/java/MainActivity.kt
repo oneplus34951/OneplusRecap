@@ -186,6 +186,7 @@ class MainActivity : Activity() {
         isEn = prefs.getString("lang", "my") == "en"
         EditState.en = isEn
         loadStyle()
+        thumbFont = prefs.getString("thumb_font", "") ?: ""
         TtsEngine.migrateLegacyVoice(modelDir(), voiceFile())
         buildUi(true)
         showSplash()
@@ -361,7 +362,11 @@ Format:
         b.isAllCaps = false
         b.stateListAnimator = null
         b.setTypeface(null, Typeface.BOLD)
-        if (pad) b.setPadding(dp(14), dp(8), dp(14), dp(8))
+        if (pad) {
+            b.setPadding(dp(12), dp(3), dp(12), dp(3))
+            b.minHeight = dp(36)
+            b.minimumHeight = dp(36)
+        }
         b.tag = "g"
     }
 
@@ -820,6 +825,7 @@ Format:
             if (lp.bottomMargin < dp(5)) lp.bottomMargin = dp(5)
             child.layoutParams = lp
         }
+        frameSections(layout)
         scroll = ScrollView(this)
         scroll.addView(layout)
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -2058,12 +2064,12 @@ Format:
         }
         fun smallBtn(n: String, tint: Int, action: () -> Unit) = Button(this).apply {
             text = n
-            textSize = 10f
+            textSize = 13f
             minWidth = 0
             minimumWidth = 0
-            minHeight = 0
-            minimumHeight = 0
-            setPadding(dp(2), dp(3), dp(2), dp(3))
+            minHeight = dp(46)
+            minimumHeight = dp(46)
+            setPadding(dp(3), dp(8), dp(3), dp(8))
             if (tint != -1) glassBtn(this, tint, false)
             setOnClickListener { action() }
         }
@@ -2114,9 +2120,51 @@ Format:
         paintTargets()
     }
 
+    private val gold = 0xFFF0B000.toInt()
+
+    // အပိုင်း (━━ ခေါင်းစဉ် ━━) တစ်ခုချင်းကို App logo ရွှေဝါရောင် ဘောင်နဲ့ ခတ်ပေးတယ်
+    private fun frameSections(layout: LinearLayout) {
+        val kids = ArrayList<View>()
+        for (i in 0 until layout.childCount) kids.add(layout.getChildAt(i))
+        fun isHeader(v: View) =
+            (v is TextView && v !is Button && v.text.startsWith("━━")) || v === sectionViews[9] || v === sectionViews[10]
+        layout.removeAllViews()
+        var cur: LinearLayout? = null
+        for (v in kids) {
+            if (cur == null || isHeader(v)) {
+                cur = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setStroke(dp(3), gold)
+                        setColor(0x33000000)
+                    }
+                    setPadding(dp(10), dp(6), dp(10), dp(10))
+                }
+                layout.addView(
+                    cur,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { setMargins(dp(4), dp(8), dp(4), dp(8)) }
+                )
+            }
+            if (isHeader(v) && v is TextView) v.setPadding(0, dp(4), 0, dp(8))
+            cur.addView(v)
+        }
+    }
+
     private fun scrollToSection(i: Int) {
         val v = sectionViews[i] ?: return
-        scroll.post { scroll.smoothScrollTo(0, maxOf(0, v.top - 8)) }
+        scroll.post {
+            // အပိုင်းတွေကို ဘောင်ထဲ ထည့်ထားလို့ container တစ်ခုချင်းရဲ့ top ကိုပါ ပေါင်းတွက်
+            var y = 0
+            var p: View = v
+            while (p.parent is View && p.parent !== scroll) {
+                y += p.top
+                p = p.parent as View
+            }
+            scroll.smoothScrollTo(0, maxOf(0, y - 8))
+        }
     }
 
     private fun paintTargets() {
@@ -3118,6 +3166,7 @@ Format:
     private var thumbTitles: List<String> = emptyList()
     private var thumbTitle = ""
     private var thumbShowLogo = true
+    private var thumbFont = ""
     private var thumbLogoCx = 0.88f
     private var thumbLogoCy = 0.12f
     private var thumbLogoSize = 0.16f
@@ -3182,6 +3231,7 @@ Format:
             logoCy = thumbLogoCy
             logoSize = thumbLogoSize
             title = thumbTitle
+            titleTypeface = loadFont(thumbFont)
             frame = thumbSelected.firstOrNull()?.let { thumbFrames.getOrNull(it) }
                 ?: thumbFrames.firstOrNull()
             onLogoMoved = {
@@ -3234,6 +3284,34 @@ Format:
             })
         }
         layout.addView(thumbTitleInput)
+        // App မှာ ထည့်ထားပြီးသား ဖောင့်တွေကိုပဲ သုံးမယ် (စာတန်းအပိုင်းက ဖောင့်စာရင်း)
+        layout.addView(Button(this).apply {
+            text = t("Fonts", "Fonts") + ": " + (if (thumbFont.isEmpty()) t("ဖုန်းရဲ့ ပုံမှန်", "Phone default") else thumbFont)
+            glassBtn(this, 0xFF00897B.toInt())
+            setOnClickListener {
+                val names = listOf(t("ဖုန်းရဲ့ ပုံမှန်ဖောင့်", "Phone default font")) + fontNames
+                var chosen = fontNames.indexOf(thumbFont).let { if (it >= 0) it + 1 else 0 }
+                if (fontNames.isEmpty()) {
+                    status.text = t(
+                        "App ထဲ ဖောင့် မရှိသေးပါ — စာတန်း အပိုင်းမှာ ဖောင့်ဖိုင် အရင်ထည့်ပါ",
+                        "No fonts in the app yet — add a font file in the Subtitle section first"
+                    )
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(t("Thumbnail ခေါင်းစဉ် ဖောင့်", "Thumbnail title font"))
+                    .setSingleChoiceItems(names.toTypedArray(), chosen) { _, which ->
+                        chosen = which
+                        thumbFont = if (which > 0) fontNames[which - 1] else ""
+                        prefs.edit().putString("thumb_font", thumbFont).apply()
+                        thumbView.titleTypeface = loadFont(thumbFont)
+                        thumbView.invalidate()
+                    }
+                    .setPositiveButton("OK") { _, _ ->
+                        text = t("Fonts", "Fonts") + ": " + (if (thumbFont.isEmpty()) t("ဖုန်းရဲ့ ပုံမှန်", "Phone default") else thumbFont)
+                    }
+                    .show()
+            }
+        })
         layout.addView(CheckBox(this).apply {
             text = t("Logo ထည့်မယ် (ပုံပေါ်မှာ လက်နဲ့ ဆွဲရွှေ့နိုင်)", "Add logo (drag it on the picture)")
             isChecked = thumbShowLogo
@@ -3405,7 +3483,7 @@ Format:
     private fun saveThumbDraft() {
         val bmp = ThumbUtil.compose(
             thumbRatio, thumbView.frame, edit.logo, thumbShowLogo,
-            thumbLogoCx, thumbLogoCy, thumbLogoSize, thumbTitle
+            thumbLogoCx, thumbLogoCy, thumbLogoSize, thumbTitle, loadFont(thumbFont)
         )
         worker.execute {
             val uri = saveBitmapToGallery(bmp, "thumbnail_${System.currentTimeMillis()}.jpg", false)
