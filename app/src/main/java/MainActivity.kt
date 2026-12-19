@@ -117,7 +117,6 @@ class MainActivity : Activity() {
     private val edit = EditState()
     private val syncers = ArrayList<() -> Unit>()
     private lateinit var targetRow: View
-    private lateinit var segmentBox: LinearLayout
     private val targetBtns = ArrayList<Button>()
     private val style = SubStyle()
     private lateinit var preview: SubPreview
@@ -514,11 +513,6 @@ Format:
             }
             minLines = 4
             gravity = Gravity.TOP
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: Editable?) { refreshSegmentFrames() }
-            })
         }
         val modelBtn = Button(this).apply {
             text = t("Model zip ရွေးမယ်", "Choose model zip")
@@ -760,8 +754,6 @@ Format:
             setOnClickListener { pasteJsonFromClipboard() }
         })
         layout.addView(input)
-        segmentBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        layout.addView(segmentBox)
         layout.addView(clearJsonBtn)
         sectionViews[10] = f5Label
         layout.addView(f5Label)
@@ -808,6 +800,7 @@ Format:
         })
         createPreview()
         buildSubtitleUi(layout)
+        frameSections(layout)
 
         status.maxLines = 4
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -2296,7 +2289,69 @@ Format:
 
     private fun scrollToSection(i: Int) {
         val v = sectionViews[i] ?: return
-        scroll.post { scroll.smoothScrollTo(0, maxOf(0, v.top - 8)) }
+        scroll.post {
+            var y = 0
+            var cur: View? = v
+            while (cur != null && cur !== scroll) {
+                y += cur.top
+                cur = cur.parent as? View
+            }
+            scroll.smoothScrollTo(0, maxOf(0, y - 8))
+        }
+    }
+
+    // Setting တစ်ခုချင်းစီကို ရွှေဝါရောင်ဘောင်နဲ့ သီးသန့်ကွက်အဖြစ် ခတ်ပေးသည်။
+    // Section ခေါင်းစဉ်ကနေ နောက် section ခေါင်းစဉ်မတိုင်ခင်အထိ ကလေးတွေကို
+    // ဘောင်ပါတဲ့ container တစ်ခုထဲ စုထည့်သည်။
+    private fun frameSections(layout: LinearLayout) {
+        val headers = HashSet<View>()
+        sectionViews.forEach { if (it != null) headers.add(it) }
+        val children = ArrayList<View>()
+        for (i in 0 until layout.childCount) {
+            val child = layout.getChildAt(i)
+            children.add(child)
+            if (child is TextView && child.text?.toString()?.startsWith("━━") == true) {
+                headers.add(child)
+            }
+        }
+        layout.removeAllViews()
+        var box: LinearLayout? = null
+        for (child in children) {
+            if (headers.contains(child)) {
+                child.setPadding(child.paddingLeft, dp(6), child.paddingRight, dp(6))
+                box = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10), dp(6), dp(10), dp(10))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat()
+                        setColor(0x22000000)
+                        setStroke(dp(2), 0xFFFFC107.toInt())
+                    }
+                }
+                layout.addView(
+                    box,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = dp(8)
+                        bottomMargin = dp(8)
+                    }
+                )
+            }
+            val lp = (child.layoutParams as? LinearLayout.LayoutParams)
+                ?: LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            if (box != null) {
+                if (lp.topMargin < dp(4)) lp.topMargin = dp(4)
+                if (lp.bottomMargin < dp(4)) lp.bottomMargin = dp(4)
+                box.addView(child, lp)
+            } else {
+                layout.addView(child, lp)
+            }
+        }
     }
 
     private fun paintTargets() {
@@ -2386,10 +2441,6 @@ Format:
     }
 
     private fun buildSubtitleUi(layout: LinearLayout) {
-        layout.addView(TextView(this).apply {
-            text = t("☝ အပေါ်က ခလုတ် (စာတန်း / Blur / Logo / Zoom / Watermark) တစ်ခုရွေးပြီး ပုံထဲမှာ လက်ညှိုးနဲ့ ဆွဲရွှေ့ပါ။ လက်နှစ်ချောင်းနဲ့ ချဲ့/ချုံ့ပါ။", "☝ Pick a tab above (Subtitle / Blur / Logo / Zoom / Watermark), then drag on the picture with one finger. Pinch with two fingers to resize.")
-            setPadding(0, 24, 0, 0)
-        })
 
         // ---------- subtitle ----------
         sectionViews[0] = section(layout, t("စာတန်း", "Subtitle"))
@@ -3145,7 +3196,6 @@ Format:
             return
         }
         input.setText("")
-        refreshSegmentFrames()
         prefs.edit().remove("input").apply()
         sampleText = t("စာတန်း နမူနာ", "Sample subtitle")
         preview.sample = sampleText
@@ -4107,46 +4157,6 @@ Format:
             putExtra(Intent.EXTRA_TITLE, pendingSave?.name ?: "recap.mp4")
         }
         startActivityForResult(intent, saveVideoCode)
-    }
-
-    // Segment တစ်ခုချင်းစီကို ရွှေဝါရောင်ဘောင်နဲ့ သီးသန့်ကွက်လေးတွေအဖြစ် ပြသည်
-    private fun refreshSegmentFrames() {
-        if (!::segmentBox.isInitialized) return
-        segmentBox.removeAllViews()
-        val arr = try {
-            JSONArray(cleanInput())
-        } catch (e: Exception) {
-            return
-        }
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val start = o.optDouble("start", 0.0)
-            val end = o.optDouble("end", 0.0)
-            val text = o.optString("text")
-            val card = TextView(this).apply {
-                this.text = "${i + 1}.  $start - $end\n$text"
-                textSize = 14f
-                setTextColor(Color.WHITE)
-                setShadowLayer(6f, 0f, 2f, 0xFF000000.toInt())
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                tag = "keep"
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(0x40000000)
-                    setStroke(dp(2), 0xFFFFC107.toInt())
-                }
-            }
-            segmentBox.addView(
-                card,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = dp(4)
-                    bottomMargin = dp(4)
-                }
-            )
-        }
     }
 
     private fun parseJson() {
