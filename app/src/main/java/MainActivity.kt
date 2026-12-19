@@ -330,8 +330,10 @@ $langLine Use the speech as the main source. Use on-screen text only when nothin
 $styleLine
 
 Rules:
+- MOST IMPORTANT: timing accuracy comes first, writing style second. If a nicer sentence would describe something before it is visible, choose the accurate timing instead. Never summarise the story ahead of the picture.
 - Split the narration into segments that follow the scenes of the video. Each segment covers only ONE main action or emotion. Start a new segment every time the action, emotion, person or location on screen changes, so the narration always matches what is visible.
-- Each segment is 3 to 7 seconds long. Never combine two different actions or events in one segment; split them into separate segments instead. If one action lasts longer than 7 seconds, split it into consecutive segments that describe its visible progress step by step.
+- Each segment is 2 to 5 seconds long. Never combine two different actions or events in one segment; split them into separate segments instead. If one action lasts longer than 5 seconds, split it into consecutive segments that describe its visible progress step by step.
+- Do NOT divide the video into equal or near-equal lengths (for example 5, 5, 6, 7, 7 seconds). Segment lengths must follow the real scene changes, so they will naturally be uneven. Before answering, check every segment: at its "start" second, is everything the text mentions already visible on screen? If not, move that segment later or rewrite it to match what is visible then.
 - "start" is the exact moment in the video when the action or emotion described in the text first becomes visible, and "end" is when it ends or the next action begins. For example, if the text says she gets angry, "start" must be the moment her anger becomes visible, not earlier or later.
 - The text of a segment must describe only what is happening on screen during that segment (the visible action and emotion), not events before or after it. Do not mention an outcome, reaction or result before it is visible on screen. If several things happen in one segment, mention them in the same order they appear on screen, and make sure even the last words of the segment still match the scene at its "end" time. The narration must never run ahead of the picture.
 - "start" and "end" are numbers in seconds (for example 12.5). Segments must follow in order with no overlaps and no gaps: the "end" of one segment is the "start" of the next, covering the whole video from 0.0 to the end.
@@ -2449,11 +2451,11 @@ Format:
 
     private fun buildSubtitleUi(layout: LinearLayout) {
 
-        // ---------- subtitle ----------
-        sectionViews[0] = section(layout, t("စာတန်း", "Subtitle"))
-        val fontLabel = label(t("ဖောင့်", "Font"))
-        sectionViews[5] = fontLabel
-        layout.addView(fontLabel)
+        // ---------- font (စာတန်းက ဖောင့် section ထဲမှာ၊ ဘောင်တစ်ခုတည်း) ----------
+        val fontHeader = section(layout, t("ဖောင့်", "Font"))
+        sectionViews[5] = fontHeader
+        sectionViews[0] = fontHeader
+        layout.addView(label(t("စာတန်း", "Subtitle")))
         fontSpinner = Spinner(this)
         layout.addView(fontSpinner)
         val fontRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -3355,6 +3357,7 @@ Format:
     private val thumbSelected = LinkedHashSet<Int>()
     private var thumbTitles: List<String> = emptyList()
     private var thumbTitle = ""
+    private var thumbFont = ""
     private var thumbShowLogo = true
     private var thumbLogoCx = 0.88f
     private var thumbLogoCy = 0.12f
@@ -3420,6 +3423,7 @@ Format:
             logoCy = thumbLogoCy
             logoSize = thumbLogoSize
             title = thumbTitle
+            titleTypeface = loadFont(thumbFont)
             frame = thumbSelected.firstOrNull()?.let { thumbFrames.getOrNull(it) }
                 ?: thumbFrames.firstOrNull()
             onLogoMoved = {
@@ -3472,6 +3476,26 @@ Format:
             })
         }
         layout.addView(thumbTitleInput)
+        layout.addView(label(t("Thumbnail ဖောင့်", "Thumbnail font")))
+        fontNames = (fontsDir().listFiles()?.map { it.name } ?: emptyList()).sorted()
+        if (thumbFont.isEmpty()) thumbFont = prefs.getString("thumb_font", "") ?: ""
+        val thumbFontSpinner = Spinner(this)
+        thumbFontSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            listOf(t("မူရင်းဖောင့်", "Default font")) + fontNames
+        )
+        val thumbFontIdx = fontNames.indexOf(thumbFont)
+        thumbFontSpinner.setSelection(if (thumbFontIdx >= 0) thumbFontIdx + 1 else 0)
+        thumbFontSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                thumbFont = if (pos > 0) fontNames[pos - 1] else ""
+                prefs.edit().putString("thumb_font", thumbFont).apply()
+                thumbView.titleTypeface = loadFont(thumbFont)
+                thumbView.invalidate()
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        layout.addView(thumbFontSpinner)
         layout.addView(CheckBox(this).apply {
             text = t("Logo ထည့်မယ် (ပုံပေါ်မှာ လက်နဲ့ ဆွဲရွှေ့နိုင်)", "Add logo (drag it on the picture)")
             isChecked = thumbShowLogo
@@ -3643,7 +3667,7 @@ Format:
     private fun saveThumbDraft() {
         val bmp = ThumbUtil.compose(
             thumbRatio, thumbView.frame, edit.logo, thumbShowLogo,
-            thumbLogoCx, thumbLogoCy, thumbLogoSize, thumbTitle
+            thumbLogoCx, thumbLogoCy, thumbLogoSize, thumbTitle, loadFont(thumbFont)
         )
         worker.execute {
             val uri = saveBitmapToGallery(bmp, "thumbnail_${System.currentTimeMillis()}.jpg", false)
