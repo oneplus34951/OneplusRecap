@@ -322,6 +322,15 @@ class MainActivity : Activity() {
                 "Do not write enough to fill the full segment length, and do not add filler details just to fill time. " +
                 "Short sentences are better than long ones. Leaving a short pause is better than squeezing in more words."
         }
+        val durSec = durMs / 1000.0
+        val durLine = if (durMs > 0) {
+            "- CRITICAL: this video is exactly " + String.format(java.util.Locale.US, "%.1f", durSec) +
+                " seconds long. No segment may start or end after " +
+                String.format(java.util.Locale.US, "%.1f", durSec) +
+                " seconds, and the last segment must end at or before " +
+                String.format(java.util.Locale.US, "%.1f", maxOf(0.0, durSec - 3.0)) +
+                " seconds. Do not invent scenes after the video ends. Before answering, check that the final \"end\" value is not larger than that limit; if it is, your timestamps have drifted late, so re-time every segment against the real scene changes instead of spreading them evenly.\n"
+        } else ""
         val sample = if (narr != 0) langSamples[langIdx()] else "မြန်မာစာသား"
         return """$intro
 
@@ -337,7 +346,7 @@ Rules:
 - "start" is the exact moment in the video when the action or emotion described in the text first becomes visible, and "end" is when it ends or the next action begins. For example, if the text says she gets angry, "start" must be the moment her anger becomes visible, not earlier or later.
 - The text of a segment must describe only what is happening on screen during that segment (the visible action and emotion), not events before or after it. Do not mention an outcome, reaction or result before it is visible on screen. If several things happen in one segment, mention them in the same order they appear on screen, and make sure even the last words of the segment still match the scene at its "end" time. The narration must never run ahead of the picture.
 - "start" and "end" are numbers in seconds (for example 12.5). Segments must follow in order with no overlaps and no gaps: the "end" of one segment is the "start" of the next, covering the story from 0.0 to the last story scene.
-- The last segment must finish before any black end screen, credits, logo card or fade-to-black at the end of the video. Never place narration on the end screen: the final line must be spoken over the last story scene and must end before the picture goes black, even if that means ending the narration a few seconds before the video file ends.
+$durLine- The last segment must finish before any black end screen, credits, logo card or fade-to-black at the end of the video. Never place narration on the end screen: the final line must be spoken over the last story scene and must end before the picture goes black, even if that means ending the narration a few seconds before the video file ends.
 - $lenLine
 - The "text" of every segment must be in $outLang only.
 - Output only a JSON array. No explanations, no markdown, no code fences.
@@ -666,6 +675,15 @@ Format:
             text = t("JSON ဖျက်မယ်", "Clear JSON")
             setOnClickListener { clearJson() }
         }
+        // ယာယီ: ရုပ်ပြ/အသံကိစ္စ မပြီးမချင်း JSON ကို Cuty ဆီ ပို့ဖို့ လွယ်အောင်
+        val copyJsonBtn = Button(this).apply {
+            text = "JSON copy"
+            setOnClickListener {
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("json", input.text.toString()))
+                status.text = t("JSON copy ပြီးပါပြီ ✅ Cuty ဆီ paste လုပ်လို့ ရပါပြီ", "JSON copied ✅ You can paste it to Cuty")
+            }
+        }
         val mergeBtn = Button(this).apply {
             text = t("ဗီဒီယိုပေါင်းမယ် Fairuse မသုံးထား", "Merge video (without Fairuse)")
             glassBtn(this, 0xFFE53935.toInt())
@@ -754,7 +772,7 @@ Format:
             setOnClickListener { pasteJsonFromClipboard() }
         })
         layout.addView(input)
-        layout.addView(clearJsonBtn)
+        layout.addView(rowOf(clearJsonBtn, copyJsonBtn))
         sectionViews[10] = f5Label
         layout.addView(f5Label)
         layout.addView(f5DownloadBtn)
@@ -1862,7 +1880,34 @@ Format:
         }
     }
 
+    // JSON အဆုံးချိန်က ဗီဒီယိုကြာချိန်ထက် ကျော်နေရင် သတိပေးစာ ပြန်ပေးမယ် (မကျော်ရင် "")
+    private fun jsonOverWarning(): String {
+        if (durMs <= 0) return ""
+        return try {
+            val arr = JSONArray(cleanInput())
+            var maxEnd = 0.0
+            for (i in 0 until arr.length()) {
+                val e = arr.getJSONObject(i).optDouble("end", 0.0)
+                if (e > maxEnd) maxEnd = e
+            }
+            val durSec = durMs / 1000.0
+            if (maxEnd > durSec + 0.5) {
+                t(
+                    "⚠️ JSON အဆုံးချိန် ${String.format(java.util.Locale.US, "%.1f", maxEnd)} စက္ကန့်က ဗီဒီယိုကြာချိန် ${String.format(java.util.Locale.US, "%.1f", durSec)} စက္ကန့်ထက် ကျော်နေပါတယ်။ ဒီအတိုင်း အသံထုတ်ရင် နောက်ဆုံးအသံတွေ အမည်းရောင် screen ပေါ် ရောက်သွားပါမယ်။ Prompt အသစ်နဲ့ Gemini JSON အသစ် ပြန်ယူပါနော်",
+                    "⚠️ JSON ends at ${String.format(java.util.Locale.US, "%.1f", maxEnd)}s, beyond the video length ${String.format(java.util.Locale.US, "%.1f", durSec)}s. Generating now would put the last lines over the black end screen. Please get a fresh JSON from Gemini with the new prompt"
+                )
+            } else ""
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
     private fun speak() {
+        val over = jsonOverWarning()
+        if (over.isNotEmpty()) {
+            status.text = over
+            return
+        }
         if (narr != 0) {
             speakEnglish()
             return
@@ -4203,6 +4248,8 @@ Format:
                 val o = arr.getJSONObject(i)
                 sb.append("${o.getDouble("start")}-${o.getDouble("end")}: ${o.getString("text")}\n")
             }
+            val over = jsonOverWarning()
+            if (over.isNotEmpty()) sb.append(over).append("\n")
             status.text = sb.toString()
         } catch (e: Exception) {
             status.text = t("JSON မမှန်ပါ: ${e.message}", "Invalid JSON: ${e.message}")
