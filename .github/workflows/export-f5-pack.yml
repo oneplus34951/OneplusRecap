@@ -2,7 +2,7 @@ name: Export F5 pack
 
 # Manually run once (Actions tab -> Export F5 pack -> Run workflow) to build
 # f5_model_pack.zip (F5-Myanmar-TTS ONNX, int8 transformer) and publish it
-# as the `f5-pack-v1` GitHub Release asset that the app downloads.
+# as the `f5-pack-v2` GitHub Release asset that the app downloads.
 # Model: freococo/F5-Myanmar-TTS (CC BY-NC 4.0). Export tooling:
 # DakeQQ/F5-TTS-ONNX (Apache-2.0).
 on:
@@ -41,7 +41,7 @@ jobs:
           PY
           ls -lh f5model ~/Downloads/vocos-mel-24khz
 
-      - name: Export ONNX (fp32, 16 steps)
+      - name: Export ONNX (fp32, 8 steps)
         run: |
           git clone --depth 1 https://github.com/DakeQQ/F5-TTS-ONNX dakeqq
           # F5-Myanmar uses v1 arch settings (text_mask_padding true,
@@ -59,7 +59,7 @@ jobs:
             --f5safetensor_path "$GITHUB_WORKSPACE/f5model/model.safetensors" \
             --vocab_path "$GITHUB_WORKSPACE/f5model/vocab.txt" \
             --omegacfg_path "$GITHUB_WORKSPACE/f5_myanmar.yaml" \
-            --skip_inference --nfe_step 16
+            --skip_inference --nfe_step 8
           ls -lh F5_ONNX
 
       - name: Quantize transformer to int8 and zip pack
@@ -83,13 +83,13 @@ jobs:
           cd pack && zip -0 ../dist/f5_model_pack.zip F5_Preprocess.onnx F5_Transformer.onnx F5_Decode.onnx vocab.txt
           ls -lh ../dist
 
-      - name: Publish to GitHub Release (f5-pack-v1)
+      - name: Publish to GitHub Release (f5-pack-v2)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view f5-pack-v1 > /dev/null 2>&1; then
-            gh release create f5-pack-v1 \
-              --title "F5 voice clone pack v1" \
+          if ! gh release view f5-pack-v2 > /dev/null 2>&1; then
+            gh release create f5-pack-v2 \
+              --title "F5 voice clone pack v2 (8 steps, faster)" \
               --notes "F5-Myanmar-TTS (freococo, CC BY-NC 4.0) ONNX pack for CineCut zero-shot voice cloning. The app downloads f5_model_pack.zip from this release; your voice recording stays on your phone only."
           fi
-          gh release upload f5-pack-v1 dist/f5_model_pack.zip --clobber
+          gh release upload f5-pack-v2 dist/f5_model_pack.zip --clobber
