@@ -185,7 +185,24 @@ object ThumbUtil {
             // ပထမ ဝါကျကိုပဲ ယူ
             val cut = x.indexOf("။")
             if (cut > 12) x = x.substring(0, cut)
-            if (x.length > 48) x = x.substring(0, 48).trim() + "…"
+            if (x.length > 60) {
+                // စာလုံးအလယ်မှာ မဖြတ်ဘဲ အနီးဆုံး အပိုင်းအခြား (၊ သို့မဟုတ် space) မှာ ဖြတ်မယ်
+                val head = x.substring(0, 60)
+                val boundary = maxOf(head.lastIndexOf("၊"), head.lastIndexOf(" "))
+                x = if (boundary >= 25) head.substring(0, boundary).trim() else head.trim()
+            }
+            // မပြည့်စုံတဲ့ အဆက်စကားလုံးတွေနဲ့ ဆုံးနေရင် ဖြုတ်မယ်
+            val dangling = listOf("ပေမဲ့", "အခါ", "အချိန်မှာ", "ကြောင့်", "ပြီးမှ", "တဲ့အခါ", "လိုက်တဲ့အခါ", "မှာ", "ကို", "က", "နဲ့", "ပြီး")
+            var changed = true
+            while (changed) {
+                changed = false
+                for (d in dangling) {
+                    if (x.endsWith(d) && x.length > d.length + 8) {
+                        x = x.dropLast(d.length).trim().trimEnd('၊', ' ')
+                        changed = true
+                    }
+                }
+            }
             return x
         }
         val ranked = texts.map { shorten(it) }.filter { it.length >= 8 }
