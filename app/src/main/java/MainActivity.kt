@@ -768,6 +768,10 @@ Format:
             setOnClickListener { shareVideoToGemini() }
         })
         layout.addView(Button(this).apply {
+            text = t("အသံစာသား အချိန်ထုတ်မယ် (Whisper)", "Extract speech lines with times (Whisper)")
+            setOnClickListener { runAsr() }
+        })
+        layout.addView(Button(this).apply {
             text = t("Clipboard ကနေ JSON ထည့်မယ်", "Paste JSON from clipboard")
             setOnClickListener { pasteJsonFromClipboard() }
         })
@@ -1199,6 +1203,81 @@ Format:
         }
         input.setText(txt.substring(a, b + 1))
         parseJson()
+    }
+
+    // ---------- ASR (Whisper) အသံစာသား အချိန်ထုတ်မယ် ----------
+    private fun runAsr() {
+        val video = videoUri
+        if (video == null) {
+            status.text = t("ဗီဒီယို အရင် ရွေးပါနော်", "Please choose a video first")
+            return
+        }
+        val dir = File(filesDir, "whisper")
+        val langCodes = listOf("", "zh", "en", "th", "ko", "hi", "ta", "bn", "ja")
+        val lang = langCodes.getOrElse(promptLang) { "" }
+        runJob(t("Whisper စစ်နေသည်...", "Checking Whisper...")) {
+            if (!AsrEngine.isInstalled(dir)) {
+                var lastPercent = -1
+                AsrEngine.download(dir) { downloaded, total ->
+                    val percent = if (total > 0) (downloaded * 100 / total).toInt() else -1
+                    if (percent != lastPercent) {
+                        lastPercent = percent
+                        val mb = downloaded / 1024 / 1024
+                        runOnUiThread {
+                            status.text = t(
+                                "Whisper model download လုပ်နေသည်... $percent% ($mb MB / ~161 MB)",
+                                "Downloading Whisper model... $percent% ($mb MB / ~161 MB)"
+                            )
+                        }
+                    }
+                }
+            }
+            runOnUiThread {
+                status.text = t("ဗီဒီယိုအသံ ထုတ်နေသည်...", "Extracting video audio...")
+            }
+            val samples = VoiceClone.decodeAudioFile(this, video)
+            if (samples.isEmpty()) {
+                return@runJob t("ဗီဒီယိုထဲမှာ အသံ မတွေ့ပါ ❌", "No audio found in the video ❌")
+            }
+            val lines = AsrEngine.transcribe(dir, samples, lang) { done, total ->
+                runOnUiThread {
+                    status.text = t(
+                        "အသံစာသား ထုတ်နေသည်... အပိုင်း $done/$total",
+                        "Transcribing... part $done/$total"
+                    )
+                }
+            }
+            if (lines.isEmpty()) {
+                return@runJob t(
+                    "စာသား မရပါ ❌ အသံ level ${"%.3f".format(AsrEngine.rms(samples))}",
+                    "No speech recognised ❌ audio level ${"%.3f".format(AsrEngine.rms(samples))}"
+                )
+            }
+            val arr = org.json.JSONArray()
+            for (line in lines) {
+                arr.put(
+                    org.json.JSONObject()
+                        .put("start", Math.round(line.start * 10) / 10.0)
+                        .put("end", Math.round(line.end * 10) / 10.0)
+                        .put("text", line.text)
+                )
+            }
+            File(filesDir, "asr_lines.json").writeText(arr.toString(2))
+            val full = lines.joinToString("\n") {
+                "[${AsrEngine.fmtTime(it.start)}-${AsrEngine.fmtTime(it.end)}] ${it.text}"
+            }
+            runOnUiThread {
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("asr", full))
+            }
+            val preview = lines.take(6).joinToString("\n") {
+                "[${AsrEngine.fmtTime(it.start)}-${AsrEngine.fmtTime(it.end)}] ${it.text}"
+            }
+            t(
+                "အသံစာသား ရပါပြီ ✅ စာကြောင်း ${lines.size} ကြောင်း\n$preview\n(အကုန်လုံးကို copy ယူထားပါတယ် — Cuty ဆီ paste လုပ်ပြီး ပို့ပေးပါနော်)",
+                "Speech lines ready ✅ ${lines.size} lines\n$preview\n(All lines copied — paste and send them to Cuty)"
+            )
+        }
     }
 
     private fun runJob(startText: String, job: () -> String) {
