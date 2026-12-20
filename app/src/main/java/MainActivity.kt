@@ -2265,6 +2265,8 @@ Format:
         edit.wmX = p.getFloat("e_wm_x", 0.8f)
         edit.wmY = p.getFloat("e_wm_y", 0.06f)
         edit.wmMode = p.getInt("e_wm_mode", 0)
+        edit.wmLaneX = p.getInt("e_wm_lane_x", 2)
+        edit.wmLaneY = p.getInt("e_wm_lane_y", 0)
         edit.wmPeriod = p.getFloat("e_wm_period", 14f)
         edit.wmBold = p.getBoolean("e_wm_bold", false)
         edit.wmOutline = p.getBoolean("e_wm_outline", true)
@@ -2295,6 +2297,7 @@ Format:
         edit.mqBgColor = p.getInt("e_mq_bg", Color.BLACK)
         edit.mqBgAlpha = p.getFloat("e_mq_bga", 0.5f)
         edit.mqSpeed = p.getFloat("e_mq_speed", 0.25f)
+        edit.mqDuration = p.getFloat("e_mq_duration", 0f)
         val lf = File(filesDir, "logo.png")
         if (lf.exists()) edit.logo = BitmapFactory.decodeFile(lf.absolutePath)
     }
@@ -2320,6 +2323,8 @@ Format:
             .putFloat("e_wm_x", edit.wmX)
             .putFloat("e_wm_y", edit.wmY)
             .putInt("e_wm_mode", edit.wmMode)
+            .putInt("e_wm_lane_x", edit.wmLaneX)
+            .putInt("e_wm_lane_y", edit.wmLaneY)
             .putFloat("e_wm_period", edit.wmPeriod)
             .putBoolean("e_wm_bold", edit.wmBold)
             .putBoolean("e_wm_outline", edit.wmOutline)
@@ -2349,6 +2354,7 @@ Format:
             .putInt("e_mq_bg", edit.mqBgColor)
             .putFloat("e_mq_bga", edit.mqBgAlpha)
             .putFloat("e_mq_speed", edit.mqSpeed)
+            .putFloat("e_mq_duration", edit.mqDuration)
             .apply()
     }
 
@@ -3002,6 +3008,30 @@ Format:
                 override fun onNothingSelected(p: AdapterView<*>?) {}
             }
         })
+        layout.addView(label(t("အပေါ်/အောက် ပြေးရင် နေရာ", "Lane for vertical run")))
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf(t("ဘယ်", "Left"), t("အလယ်", "Centre"), t("ညာ", "Right")))
+            setSelection(edit.wmLaneX)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.wmLaneX = pos; preview.invalidate(); saveStyle()
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        layout.addView(label(t("ဘယ်/ညာ ပြေးရင် နေရာ", "Lane for horizontal run")))
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf(t("အပေါ်", "Top"), t("အလယ်", "Middle"), t("အောက်", "Bottom")))
+            setSelection(edit.wmLaneY)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.wmLaneY = pos; preview.invalidate(); saveStyle()
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
         layout.addView(CheckBox(this).apply {
             text = t("စာလုံးမည်း (Bold)", "Bold text")
             isChecked = edit.wmBold
@@ -3114,6 +3144,11 @@ Format:
         addSeek(layout, t("စာတန်းပြေး မြန်နှုန်း", "Scrolling text speed"), 100,
             { ((edit.mqSpeed - 0.05f) / 0.0075f).toInt() }, { "$it" }) {
             edit.mqSpeed = 0.05f + it * 0.0075f
+        }
+        addSeek(layout, t("စာတန်းပြေး ပြမည့်အချိန်", "Scrolling text duration"), 12,
+            { (edit.mqDuration / 5f).toInt() },
+            { if (it == 0) t("အမြဲ", "Always") else "${it * 5} " + t("စက္ကန့်", "sec") }) {
+            edit.mqDuration = it * 5f
         }
 
     }

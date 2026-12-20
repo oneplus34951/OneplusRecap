@@ -19,13 +19,13 @@ import java.util.zip.ZipInputStream
 object F5Engine {
 
     const val PACK_URL =
-        "https://github.com/oneplus34951/OneplusRecap/releases/download/f5-pack-v1/f5_model_pack.zip"
+        "https://github.com/oneplus34951/OneplusRecap/releases/download/f5-pack-v2/f5_model_pack.zip"
 
     private val REQUIRED = listOf(
         "F5_Preprocess.onnx", "F5_Transformer.onnx", "F5_Decode.onnx", "vocab.txt"
     )
     private const val MAX_ZIP_BYTES = 1200L * 1024 * 1024
-    private const val STEPS = 16
+    private const val STEPS = 8
     private const val HOP = 256
     const val RATE = 24000
 
@@ -245,7 +245,7 @@ object F5Engine {
         private val vocab = HashMap<String, Int>()
         private val env = OrtEnvironment.getEnvironment()
         private val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 8))
+            setIntraOpNumThreads(4)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
         private val pre = env.createSession(File(dir, "F5_Preprocess.onnx").absolutePath, opts)

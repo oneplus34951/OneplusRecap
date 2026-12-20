@@ -44,6 +44,8 @@ class EditState {
     var wmX = 0.8f
     var wmY = 0.06f
     var wmMode = 0
+    var wmLaneX = 2 // vertical run: 0 left, 1 centre, 2 right
+    var wmLaneY = 0 // horizontal run: 0 top, 1 middle, 2 bottom
     var wmPeriod = 14f
     var wmBold = false
     var wmOutline = true
@@ -64,6 +66,7 @@ class EditState {
     var mqBgColor = Color.BLACK
     var mqBgAlpha = 0.5f
     var mqSpeed = 0.25f // frame widths per second
+    var mqDuration = 0f // seconds to show; 0 = whole video
     // source rotation metadata (0/90/180/270, clockwise to display);
     // baked into pixels on export so players that ignore rotation
     // metadata still show the video upright
@@ -118,12 +121,13 @@ class EditState {
         e.ratio = ratio; e.fitMode = fitMode; e.borderStyle = borderStyle; e.borderSize = borderSize
         e.wmText = wmText; e.wmColor = wmColor; e.wmSize = wmSize; e.wmAlpha = wmAlpha
         e.wmX = wmX; e.wmY = wmY; e.wmMode = wmMode; e.wmPeriod = wmPeriod
+        e.wmLaneX = wmLaneX; e.wmLaneY = wmLaneY
         e.wmBold = wmBold; e.wmOutline = wmOutline; e.wmOutlineColor = wmOutlineColor
         e.wmBg = wmBg; e.wmBgAlpha = wmBgAlpha
         e.borderFx = borderFx; e.fxEffect = fxEffect
         e.mqText = mqText; e.mqPos = mqPos; e.mqFont = mqFont; e.mqTypeface = mqTypeface
         e.mqColor = mqColor; e.mqOutlineColor = mqOutlineColor
-        e.mqBgColor = mqBgColor; e.mqBgAlpha = mqBgAlpha; e.mqSpeed = mqSpeed
+        e.mqBgColor = mqBgColor; e.mqBgAlpha = mqBgAlpha; e.mqSpeed = mqSpeed; e.mqDuration = mqDuration
         e.srcRotation = srcRotation
         return e
     }
@@ -209,8 +213,14 @@ object WmAnim {
                     }
                 }
             }
-            2 -> floatArrayOf(e.wmX.coerceIn(minX, maxX), minY + tri(t / period) * (maxY - minY))
-            3 -> floatArrayOf(minX + tri(t / period) * (maxX - minX), e.wmY.coerceIn(minY, maxY))
+            2 -> floatArrayOf(
+                when (e.wmLaneX) { 0 -> minX; 1 -> 0.5f; else -> maxX },
+                minY + tri(t / period) * (maxY - minY)
+            )
+            3 -> floatArrayOf(
+                minX + tri(t / period) * (maxX - minX),
+                when (e.wmLaneY) { 0 -> minY; 1 -> 0.5f; else -> maxY }
+            )
             else -> floatArrayOf(e.wmX, e.wmY)
         }
     }

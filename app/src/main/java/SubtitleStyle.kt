@@ -215,6 +215,7 @@ object SubRender {
     fun drawMarquee(c: Canvas, w: Int, h: Int, e: EditState, t: Double) {
         val text = e.mqText.trim()
         if (text.isEmpty()) return
+        if (e.mqDuration > 0f && t > e.mqDuration) return
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
         tp.textSize = w * 0.05f
         tp.typeface = e.mqTypeface ?: Typeface.DEFAULT
