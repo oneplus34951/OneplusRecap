@@ -776,6 +776,10 @@ Format:
             setOnClickListener { sendAsrToGemini() }
         })
         layout.addView(Button(this).apply {
+            text = t("Video + Whisper အချိန် Gemini ဆီ ပို့မယ် (အကောင်းဆုံး)", "Send video + Whisper times to Gemini (best)")
+            setOnClickListener { sendVideoAndAsrToGemini() }
+        })
+        layout.addView(Button(this).apply {
             text = t("Clipboard ကနေ JSON ထည့်မယ်", "Paste JSON from clipboard")
             setOnClickListener { pasteJsonFromClipboard() }
         })
@@ -1075,7 +1079,7 @@ Format:
     // ဖိုင်အရွယ်ကို ~45 MB အောက်မှာ ထားသည်။ ပြီးရင် Gallery ထဲ Auto Save လုပ်ပြီး
     // အဲဒီ Gallery ဖိုင်ကိုပဲ Prompt နဲ့အတူ Gemini app ဆီ တိုက်ရိုက်ပို့သည်။
     // တိုက်ရိုက်ပို့မရရင်လည်း Gallery (Movies/CineCut) ကနေ ရွေးပို့နိုင်သည်။
-    private fun shareVideoToGemini() {
+    private fun shareVideoToGemini(promptOverride: String? = null) {
         val video = videoUri
         if (video == null) {
             status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
@@ -1096,7 +1100,7 @@ Format:
         stopPlayer()
         stopPlay()
         // ဗီဒီယိုကိုယ်တိုင် ပို့တာမို့ audio-only prompt မဟုတ်ဘဲ ပုံမှန် video prompt ကို သုံးသည်
-        val promptText = buildGeminiPrompt(promptLang, false)
+        val promptText = promptOverride ?: buildGeminiPrompt(promptLang, false)
         clipboardSet(promptText)
         val scale = minOf(1.0, 480.0 / minOf(vidW, vidH))
         val outW = maxOf(2, (vidW * scale).toInt() / 2 * 2)
@@ -1286,24 +1290,31 @@ Format:
 
 
     // ---------- Whisper စာသားတွေကို Gemini ဆီ ပို့ပြီး recap ဘာသာပြန်ခိုင်းမယ် ----------
-    private fun sendAsrToGemini() {
+    // Video (resolution လျှော့ပြီး) + Whisper အချိန်စာရင်း ပေါင်းပို့သည်:
+    // Gemini က video ကိုကြည့်ပြီး အဓိပ္ပာယ်ရှိရှိ ရေးနိုင်ပြီး အချိန်ကတော့ Whisper အတိုင်း ကိုက်နေမယ်။
+    private fun sendVideoAndAsrToGemini() {
+        val prompt = buildAsrPrompt(withVideo = true) ?: return
+        shareVideoToGemini(prompt)
+    }
+
+    private fun buildAsrPrompt(withVideo: Boolean): String? {
         val f = File(filesDir, "asr_lines.json")
         if (!f.exists()) {
             status.text = t(
                 "Whisper စာသား မရှိသေးပါ ❌ အရင် အသံစာသား အချိန်ထုတ်မယ် (Whisper) ခလုတ် နှိပ်ပါနော်",
                 "No Whisper lines yet ❌ Tap Extract speech lines (Whisper) first"
             )
-            return
+            return null
         }
         val arr = try {
             org.json.JSONArray(f.readText())
         } catch (e: Exception) {
             status.text = t("Whisper စာသား ဖတ်မရပါ ❌ Whisper ပြန်နှိပ်ပါနော်", "Cannot read Whisper lines ❌ Run Whisper again")
-            return
+            return null
         }
         if (arr.length() == 0) {
             status.text = t("Whisper စာသား မရှိပါ ❌", "No Whisper lines ❌")
-            return
+            return null
         }
         val linesText = StringBuilder()
         for (i in 0 until arr.length()) {
@@ -1334,7 +1345,12 @@ Format:
                 langRates[langIdx()] + " of actual speech). Shorter is better; a short pause is fine."
         }
         val sample = if (narr != 0) langSamples[langIdx()] else "မြန်မာစာသား"
-        val prompt = "You are a video recap narrator. Below are speech lines transcribed from a video by Whisper, each with its REAL start and end time in seconds.\n\n" +
+        val intro = if (withVideo) {
+            "You are a video recap narrator. Watch the attached video carefully. Below are speech lines transcribed from this same video by Whisper, each with its REAL start and end time in seconds. Use what you SEE in the video (actions, emotions, places, objects) together with the speech lines to understand the story deeply and write meaningful, natural narration. The speech lines may contain transcription errors; trust the video when they disagree.\n\n"
+        } else {
+            "You are a video recap narrator. Below are speech lines transcribed from a video by Whisper, each with its REAL start and end time in seconds.\n\n"
+        }
+        val prompt = intro +
             "Rewrite them as a $outLang recap narration. $style" +
             "Do not translate word for word; retell what is happening. Keep names of people and places consistent, and write personal names by their sound (transliteration), never translate the meaning of a name or title word by word (for example a name like 王妈 must stay a name, not become an aunt or a mother; titles such as 三太子 should become a natural Burmese form a listener understands, such as နဂါးမင်းသားလေး, not a hard transliteration). Translate food and object names correctly and naturally (for example 豆腐 is tofu). Some transcribed words may be wrong; use the story context to fix obvious errors, but do not invent events that are not in the lines.\n\n" +
             "Rules:\n" +
@@ -1347,6 +1363,11 @@ Format:
             "- Output only a JSON array. No explanations, no markdown, no code fences.\n\n" +
             "Format:\n[{\"start\": 0.0, \"end\": 9.0, \"text\": \"$sample\"}]\n\n" +
             "Speech lines:\n" + linesText.toString()
+        return prompt
+    }
+
+    private fun sendAsrToGemini() {
+        val prompt = buildAsrPrompt(withVideo = false) ?: return
         val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         cm.setPrimaryClip(android.content.ClipData.newPlainText("asr-prompt", prompt))
         val send = Intent(Intent.ACTION_SEND).apply {
