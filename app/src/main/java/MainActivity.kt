@@ -3854,8 +3854,8 @@ Format:
                 r.setDataSource(this, uri)
                 val frames = ArrayList<Bitmap>()
                 try {
-                    for (i in 0 until 8) {
-                        val atMs = durMs * (i + 1) / 9
+                    for (i in 0 until 10) {
+                        val atMs = durMs * (i + 1) / 11
                         val bmp = r.getFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                         if (bmp != null) {
                             val w = 640
@@ -3960,23 +3960,39 @@ Format:
             thumbLogoCx < 0.33f && thumbLogoCy > 0.66f -> "bottom-left corner"
             else -> "near the center"
         }
+        val hasLogo = thumbShowLogo && edit.logo != null
         val prompt = buildString {
-            append("Create an eye-catching YouTube thumbnail, aspect ratio $ratioName (${ow}x${oh}), ")
-            append("using the attached scene image(s) from my video. Keep the same characters, faces, ")
-            append("clothes and setting as in the attached images. Make it dramatic and emotional, ")
-            append("bright vivid colors, strong contrast, close-up composition.\n")
-            val fontName = thumbFont.ifBlank { "my selected bold font" }
-            append("One attached image (after the scene images) is my title text already rendered ")
-            append("in my own selected font ($fontName) as white letters with black outline on a ")
-            append("transparent background, at the exact size and bottom position for a ${ow}x${oh} canvas. ")
-            append("Place that title image on top of the thumbnail EXACTLY as it is, unchanged. ")
-            append("Do NOT redraw, retype, restyle or replace the title text with your own font. ")
-            append("The title reads:\n\"$thumbTitle\"\n")
-            if (thumbShowLogo && edit.logo != null) {
-                append("The last attached image is my channel logo. Place it small in the $logoPos, ")
-                append("unchanged, on top of the thumbnail.\n")
+            append("IMPORTANT: The final thumbnail MUST contain ALL of these: ")
+            append("(1) every attached scene image, (2) my title text image, ")
+            if (hasLogo) append("(3) my channel logo. ")
+            append("A thumbnail missing any of them is WRONG.\n\n")
+            append("Attached images, in order:\n")
+            append("- Images 1 to ${picked.size}: scene images from my video. ALL of them must appear in the thumbnail.\n")
+            append("- Image ${picked.size + 1}: my title text, already rendered in my own selected font ")
+            append("(${thumbFont.ifBlank { "my selected bold font" }}) as white letters with black outline ")
+            append("on a transparent background, sized and positioned for a ${ow}x${oh} canvas.\n")
+            if (hasLogo) append("- Image ${picked.size + 2}: my channel logo.\n")
+            append("\nCreate an eye-catching YouTube thumbnail, aspect ratio $ratioName (${ow}x${oh}), ")
+            append("in the style of popular Chinese drama recap thumbnails. ")
+            if (picked.size > 1) {
+                append("Arrange ALL ${picked.size} scene images in one attractive collage layout: ")
+                append("the most dramatic scene large as the main background, the other scenes as ")
+                append("smaller framed panels beside or below it, like a story montage. Do not drop any scene. ")
             }
-            append("Do not add any other text.")
+            append("Keep the same characters, faces, clothes and settings as in the attached images. ")
+            append("Make it dramatic and emotional, bright vivid colors, strong contrast, close-up composition.\n")
+            append("Place the title image (image ${picked.size + 1}) on top of the thumbnail EXACTLY as it is, ")
+            append("unchanged, at the bottom. Do NOT redraw, retype, restyle or replace the title text ")
+            append("with your own font. The title reads:\n\"$thumbTitle\"\n")
+            if (hasLogo) {
+                append("Place the logo (image ${picked.size + 2}) small in the $logoPos, unchanged, ")
+                append("on top of everything.\n")
+            }
+            append("Do not add any other text.\n")
+            append("FINAL CHECK before you generate: all ${picked.size} scenes included? Title text included ")
+            append("unchanged? ")
+            if (hasLogo) append("Logo included? ")
+            append("If anything is missing, fix it first.")
         }
         clipboardSet(prompt)
         status.text = t("ပုံတွေ ပြင်ဆင်နေသည်...", "Preparing images...")
