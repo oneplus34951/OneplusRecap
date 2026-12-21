@@ -1355,6 +1355,9 @@ Format:
             "Do not translate word for word; retell what is happening. Keep names of people and places consistent, and write personal names by their sound (transliteration), never translate the meaning of a name or title word by word (for example a name like 王妈 must stay a name, not become an aunt or a mother; titles such as 三太子 should become a natural Burmese form a listener understands, such as နဂါးမင်းသားလေး, not a hard transliteration). Translate food and object names correctly and naturally (for example 豆腐 is tofu). Some transcribed words may be wrong; use the story context to fix obvious errors, but do not invent events that are not in the lines.\n\n" +
             "Rules:\n" +
             "- MOST IMPORTANT: keep the timing of every line EXACTLY as given. Never move narration earlier or later than its line, never merge lines, never change the order.\n" +
+            "- There are ${arr.length()} speech lines and the last one ends at " +
+            String.format(java.util.Locale.US, "%.1f", arr.getJSONObject(arr.length() - 1).getDouble("end")) +
+            " seconds. You MUST output segments covering ALL of them, from the first line to the very last line. Never stop early, never summarise the rest away. Before answering, check your last segment end equals that final end time.\n" +
             "- Output one segment per line with the same start and end. If a line is longer than about 8 seconds, you may split it into 2 or 3 consecutive segments inside that line's own time window only, dividing its text in order.\n" +
             "- Every segment must be a complete clause that makes sense on its own when read aloud. Never end a segment with a dangling connector such as \"…အခါ\", \"…ပေမဲ့\" or \"…မှာ\" waiting for the next segment to finish the sentence; put connectors inside the segment instead.\n" +
             "- If there is a silent gap between lines, leave the gap empty; do not fill it with narration.\n" +
