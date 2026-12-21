@@ -3979,8 +3979,13 @@ Format:
             append("using the attached scene image(s) from my video. Keep the same characters, faces, ")
             append("clothes and setting as in the attached images. Make it dramatic and emotional, ")
             append("bright vivid colors, strong contrast, close-up composition.\n")
-            append("Put this exact Burmese title text in very large bold letters at the bottom, ")
-            append("white text with black outline, spelled exactly as written:\n\"$thumbTitle\"\n")
+            val fontName = thumbFont.ifBlank { "my selected bold font" }
+            append("One attached image (after the scene images) is my title text already rendered ")
+            append("in my own selected font ($fontName) as white letters with black outline on a ")
+            append("transparent background, at the exact size and bottom position for a ${ow}x${oh} canvas. ")
+            append("Place that title image on top of the thumbnail EXACTLY as it is, unchanged. ")
+            append("Do NOT redraw, retype, restyle or replace the title text with your own font. ")
+            append("The title reads:\n\"$thumbTitle\"\n")
             if (thumbShowLogo && edit.logo != null) {
                 append("The last attached image is my channel logo. Place it small in the $logoPos, ")
                 append("unchanged, on top of the thumbnail.\n")
@@ -3996,6 +4001,10 @@ Format:
                     saveBitmapToGallery(bmp, "thumb_scene_${System.currentTimeMillis()}_$i.jpg", false)
                         ?.let { uris.add(it) }
                 }
+                saveBitmapToGallery(
+                    ThumbUtil.renderTitle(thumbRatio, thumbTitle, loadFont(thumbFont)),
+                    "thumb_title_${System.currentTimeMillis()}.png", true
+                )?.let { uris.add(it) }
                 if (thumbShowLogo && edit.logo != null) {
                     saveBitmapToGallery(edit.logo!!, "thumb_logo_${System.currentTimeMillis()}.png", true)
                         ?.let { uris.add(it) }

@@ -167,6 +167,37 @@ object ThumbUtil {
         return bmp
     }
 
+    // ခေါင်းစဉ်ကို ရွေးထားတဲ့ font နဲ့ transparent ပုံအဖြစ် ထုတ်ပေးသည်။
+    // Gemini/ChatGPT က font file ကို တိုက်ရိုက်မသုံးနိုင်လို့ ဒီပုံကို
+    // မပြောင်းမလဲ တင်သုံးခိုင်းဖို့ ဖြစ်သည်။
+    fun renderTitle(ratioIdx: Int, title: String, titleTypeface: Typeface? = null): Bitmap {
+        val (w, h) = outSize(ratioIdx)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG)
+        tp.typeface = titleTypeface ?: Typeface.DEFAULT_BOLD
+        tp.textAlign = Paint.Align.CENTER
+        var size = w * 0.075f
+        tp.textSize = size
+        if (wrapText(title, tp, w * 0.92f).size > 3) {
+            size = w * 0.06f
+            tp.textSize = size
+        }
+        val lines = wrapText(title, tp, w * 0.92f).take(3)
+        var y = h - size * 0.55f - (lines.size - 1) * size * 1.18f
+        for (line in lines) {
+            tp.style = Paint.Style.STROKE
+            tp.strokeWidth = size * 0.16f
+            tp.color = Color.BLACK
+            canvas.drawText(line, w / 2f, y, tp)
+            tp.style = Paint.Style.FILL
+            tp.color = Color.WHITE
+            canvas.drawText(line, w / 2f, y, tp)
+            y += size * 1.18f
+        }
+        return bmp
+    }
+
     // narration စာသားတွေထဲက စိတ်ဝင်စားစရာ အပိုင်းတွေကို ခေါင်းစဉ် suggestion လုပ်ပေး
     fun suggestTitles(texts: List<String>): List<String> {
         if (texts.isEmpty()) return emptyList()
