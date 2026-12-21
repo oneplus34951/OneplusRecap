@@ -1143,6 +1143,10 @@ Format:
                                 val gem = Intent(send).setPackage("com.google.android.apps.bard")
                                 try {
                                     startActivity(gem)
+                                    if (promptOverride != null) guidePopup(t(
+                                        "Gemini က JSON အဖြေကို copy လုပ်ပြီး CineCut app ထဲ ပြန်လာပါ။ ပြီးရင် \"Clipboard ကနေ JSON ထည့်မယ်\" ခလုတ်ကို နှိပ်ပါ",
+                                        "Copy the JSON answer from Gemini, come back to CineCut, then tap Paste JSON from clipboard"
+                                    ))
                                     status.text = t(
                                         "ဗီဒီယို လျှော့ပြီး Gemini ကို ဖွင့်ပါပြီ ✅ (${String.format(Locale.US, "%.1f", mb)} MB, ${outW}x${outH})\nGallery Movies/CineCut ထဲလည်း သိမ်းထားပါတယ်။ Prompt မပါရင် clipboard ကနေ paste လုပ်ပြီး ပို့ပါ။ အဖြေ JSON ကို copy လုပ်ပြီး ပြန်လာပါ",
                                         "Reduced video ready, Gemini opened ✅ (${String.format(Locale.US, "%.1f", mb)} MB, ${outW}x${outH})\nAlso saved in Gallery Movies/CineCut. If the prompt is missing, paste it from clipboard and send. Copy the JSON answer, then come back"
@@ -1194,6 +1198,10 @@ Format:
         }
         input.setText(txt.substring(a, b + 1))
         parseJson()
+        guidePopup(t(
+            "JSON ထည့်ပြီးပါပြီ ✅ အသံထုတ်တဲ့ ခလုတ် (ကိုယ့်အသံ / Nara) ကို နှိပ်ပြီး အသံထုတ်ပါ",
+            "JSON added. Generate the voice (my voice / Nara)"
+        ))
     }
 
     // ---------- ASR (Whisper) အသံစာသား အချိန်ထုတ်မယ် ----------
@@ -1379,6 +1387,20 @@ Format:
         }
     }
 
+    // အဆင့်တိုင်းအတွက် pop-up လမ်းညွှန် (တစ်ဆင့်ပြီးမှ တစ်ဆင့်)
+    private fun guidePopup(message: String) {
+        runOnUiThread {
+            try {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle(t("နောက်အဆင့် 👉", "Next step"))
+                    .setMessage(message)
+                    .setPositiveButton(t("နားလည်ပါပြီ", "Got it"), null)
+                    .show()
+            } catch (e: Throwable) {
+            }
+        }
+    }
+
     private fun runJob(startText: String, job: () -> String) {
         if (busy) return
         busy = true
@@ -1392,6 +1414,23 @@ Format:
             runOnUiThread {
                 busy = false
                 status.text = result
+                when {
+                    result.contains("အသံစာသား ရပါပြီ") || result.contains("Speech lines ready") ->
+                        guidePopup(t(
+                            "\"Video + Whisper အချိန် Gemini ဆီ ပို့မယ် (အကောင်းဆုံး)\" ခလုတ်ကို နှိပ်ပါ",
+                            "Tap Send video + Whisper times to Gemini (best)"
+                        ))
+                    result.contains("အသံ ပြီးပါပြီ") || result.contains("voice done") ->
+                        guidePopup(t(
+                            "အသံပြီးပါပြီ ✅ \"ဗီဒီယိုပေါင်းမယ်\" ခလုတ်ကို နှိပ်ပါ",
+                            "Voice done. Tap Merge video"
+                        ))
+                    result.contains("Gallery ထဲ သိမ်းပြီးပါပြီ") || result.contains("Saved to Gallery") ->
+                        guidePopup(t(
+                            "ပြီးပါပြီ 🎉 ဗီဒီယိုကို Gallery (Movies/Recap) ထဲမှာ ကြည့်လို့ ရပါပြီ",
+                            "Done. Your video is in the Gallery (Movies/Recap)"
+                        ))
+                }
             }
         }
     }
@@ -3523,6 +3562,10 @@ Format:
 
     // worker thread ပေါ်မှာ run သည်။ Gallery ထဲ အလိုအလျောက် မသိမ်းတော့ဘဲ app ထဲမှာပဲ သိမ်းထားသည်
     private fun finishExport(out: File, label: String): String {
+        guidePopup(t(
+            "ဗီဒီယို ပေါင်းပြီးပါပြီ ✅ \"Save\" ခလုတ်ကို နှိပ်ပြီး Gallery ထဲ သိမ်းပါ",
+            "Merge done. Tap Save to put it in the Gallery"
+        ))
         val mb = out.length() / 1024 / 1024
         return t(
             "$label $mb MB\nApp ထဲမှာ သိမ်းထားပါတယ်။ Gallery ထဲ ထည့်ချင်ရင် Save ခလုတ်ကို နှိပ်ပါ",
@@ -4637,14 +4680,10 @@ Format:
             val firstText = segments()?.firstOrNull()?.text
             if (firstText != null) sampleText = firstText
             frameWorker.execute { openRetriever(uri) }
-            android.app.AlertDialog.Builder(this)
-                .setTitle(t("ဗီဒီယို ရွေးပြီးပါပြီ ✅", "Video chosen ✅"))
-                .setMessage(t(
-                    "နောက်အဆင့်တွေက ဒီလိုပါ:\n\n1️⃣ \"အသံစာသား အချိန်ထုတ်မယ် (Whisper)\" ခလုတ် နှိပ်ပါ\n2️⃣ \"Video + Whisper အချိန် Gemini ဆီ ပို့မယ်\" ခလုတ် နှိပ်ပြီး Gemini က JSON ကို copy လုပ်လာပါ\n3️⃣ \"Clipboard ကနေ JSON ထည့်မယ်\" နှိပ်ပါ\n4️⃣ အသံထုတ်ပါ (ကိုယ့်အသံ / Nara)\n5️⃣ \"ဗီဒီယိုပေါင်းမယ်\" နှိပ်ပြီး Gallery ထဲ သိမ်းပါ",
-                    "Next steps:\n\n1. Tap Extract speech lines (Whisper)\n2. Tap Send video + Whisper times to Gemini and copy the JSON back\n3. Tap Paste JSON from clipboard\n4. Generate the voice\n5. Tap Merge video and save to Gallery"
-                ))
-                .setPositiveButton(t("နားလည်ပါပြီ", "Got it"), null)
-                .show()
+            guidePopup(t(
+                "ဗီဒီယို ရွေးပြီးပါပြီ ✅\n\"အသံစာသား အချိန်ထုတ်မယ် (Whisper)\" ခလုတ်ကို နှိပ်ပါ",
+                "Video chosen. Tap Extract speech lines (Whisper)"
+            ))
         }
     }
 
