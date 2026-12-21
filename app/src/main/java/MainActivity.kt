@@ -367,8 +367,8 @@ Format:
         return Color.rgb(r, g, b)
     }
 
-    private fun glassDrawable(tint: Int): Drawable {
-        val r = dp(22).toFloat()
+    private fun glassDrawable(tint: Int, square: Boolean = false): Drawable {
+        val r = dp(if (square) 8 else 22).toFloat()
         val base = GradientDrawable().apply {
             cornerRadius = r
             if (tint == 0) {
@@ -391,12 +391,12 @@ Format:
     }
 
     private fun glassBtn(b: Button, tint: Int, pad: Boolean = true) {
-        b.background = glassDrawable(tint)
+        b.background = glassDrawable(tint, b.tag != "preview")
         b.setTextColor(Color.WHITE)
         b.isAllCaps = false
         b.stateListAnimator = null
         b.setTypeface(null, Typeface.BOLD)
-        if (pad) b.setPadding(dp(10), dp(6), dp(10), dp(6))
+        if (pad) b.setPadding(dp(14), dp(12), dp(14), dp(12))
         if (b.tag != "preview") b.tag = "g"
     }
 
@@ -406,9 +406,9 @@ Format:
                 // Preview အောက် ခလုတ်တွေက ကြီးထားတဲ့အတိုင်း ထားမယ်
             } else {
                 if (v.tag != "g") glassBtn(v, glassTints[glassIdx++ % glassTints.size])
-                if (v.textSize / resources.displayMetrics.scaledDensity > 12.5f) v.textSize = 12.5f
-                v.minHeight = 0
-                v.minimumHeight = 0
+                if (v.textSize / resources.displayMetrics.scaledDensity > 13.5f) v.textSize = 13.5f
+                v.minHeight = dp(52)
+                v.minimumHeight = dp(52)
             }
         } else if (v is EditText) {
             v.background = GradientDrawable().apply {
@@ -692,6 +692,8 @@ Format:
         status = TextView(this).apply {
             text = t("Model စစ်နေသည်...", "Checking model...")
             textSize = 15f
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
 
         layout.addView(videoInfo)
@@ -753,27 +755,8 @@ Format:
             }
         })
         layout.addView(Button(this).apply {
-            text = t("Gemini Prompt ကူးမယ်", "Copy Gemini prompt")
-            setOnClickListener {
-                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("prompt", buildGeminiPrompt(promptLang)))
-                status.text = t(
-                    "Prompt ကူးပြီးပါပြီ ✅ (မြန်နှုန်း ${speed}x အတွက် ချိန်ထားပါတယ် — JSON ရပြီးမှ မြန်နှုန်း မပြောင်းပါနဲ့) Gemini မှာ ဗီဒီယိုတင်ပြီး paste လုပ်ပါ",
-                    "Prompt copied ✅ (timed for ${speed}x speed — do not change the speed after getting the JSON) Upload the video in Gemini and paste it"
-                )
-            }
-        })
-        layout.addView(Button(this).apply {
-            text = t("Gemini app ဆီ ဗီဒီယိုပို့မယ် (Resolution လျှော့ပြီး)", "Send video to Gemini app (reduced resolution)")
-            setOnClickListener { shareVideoToGemini() }
-        })
-        layout.addView(Button(this).apply {
             text = t("အသံစာသား အချိန်ထုတ်မယ် (Whisper)", "Extract speech lines with times (Whisper)")
             setOnClickListener { runAsr() }
-        })
-        layout.addView(Button(this).apply {
-            text = t("Whisper စာသားကို Gemini ဆီ ပို့မယ် (ဘာသာပြန်)", "Send Whisper lines to Gemini (translate)")
-            setOnClickListener { sendAsrToGemini() }
         })
         layout.addView(Button(this).apply {
             text = t("Video + Whisper အချိန် Gemini ဆီ ပို့မယ် (အကောင်းဆုံး)", "Send video + Whisper times to Gemini (best)")
@@ -1282,7 +1265,7 @@ Format:
                 "[${AsrEngine.fmtTime(it.start)}-${AsrEngine.fmtTime(it.end)}] ${it.text}"
             }
             t(
-                "အသံစာသား ရပါပြီ ✅ စာကြောင်း ${lines.size} ကြောင်း\n$preview\n(နောက်တစ်ဆင့် Whisper စာသားကို Gemini ဆီ ပို့မယ် ခလုတ် နှိပ်ပါနော်)",
+                "အသံစာသား ရပါပြီ ✅ စာကြောင်း ${lines.size} ကြောင်း\n$preview\n(နောက်တစ်ဆင့် Video + Whisper အချိန် Gemini ဆီ ပို့မယ် ခလုတ် နှိပ်ပါနော်)",
                 "Speech lines ready ✅ ${lines.size} lines\n$preview\n(Next: tap Send Whisper lines to Gemini)"
             )
         }
@@ -3404,7 +3387,7 @@ Format:
                         runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
                             val out = File(filesDir, "recap.mp4")
                             out.delete()
-                            VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp), audioFile(), out, used, orientation = 0)
+                            VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp), audioFile(), out, used, orientation = 0) { pct -> runOnUiThread { status.text = t("အသံနှင့် ဗီဒီယို ပေါင်းနေသည်... $pct%", "Merging audio and video... $pct%") } }
                             tmp.delete()
                             finishExport(out, t("ပြင်ဆင်ပြီး ဗီဒီယို ပြီးပါပြီ ✅", "Video with edits is done ✅"))
                         }
@@ -3459,7 +3442,7 @@ Format:
             val out = File(filesDir, "recap.mp4")
             out.delete()
             val used = getSharedPreferences("recap", 0).getFloat("speed", 1f).toDouble()
-            VideoMerger.merge(this, uri, audioFile(), out, used)
+            VideoMerger.merge(this, uri, audioFile(), out, used) { pct -> runOnUiThread { status.text = t("အသံနှင့် ဗီဒီယို ပေါင်းနေသည်... $pct%", "Merging audio and video... $pct%") } }
             finishExport(out, t("အသံပဲ ပေါင်းပြီးပါပြီ ✅ (ပြင်ဆင်မှု မပါ)", "Audio-only merge done ✅ (no edits)"))
         }
     }
@@ -4423,7 +4406,7 @@ Format:
                 runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
                     val out = File(filesDir, "fairuse.mp4")
                     out.delete()
-                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), audioFile(), out, 1.0, orientation = 0)
+                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), audioFile(), out, 1.0, orientation = 0) { pct -> runOnUiThread { status.text = t("အသံနှင့် ဗီဒီယို ပေါင်းနေသည်... $pct%", "Merging audio and video... $pct%") } }
                     tmp1.delete()
                     tmp2.delete()
                     finishExport(out, t("Fairuse ဗီဒီယို ပြီးပါပြီ ✅", "Fairuse video is done ✅"))
@@ -4638,6 +4621,14 @@ Format:
             val firstText = segments()?.firstOrNull()?.text
             if (firstText != null) sampleText = firstText
             frameWorker.execute { openRetriever(uri) }
+            android.app.AlertDialog.Builder(this)
+                .setTitle(t("ဗီဒီယို ရွေးပြီးပါပြီ ✅", "Video chosen ✅"))
+                .setMessage(t(
+                    "နောက်အဆင့်တွေက ဒီလိုပါ:\n\n1️⃣ \"အသံစာသား အချိန်ထုတ်မယ် (Whisper)\" ခလုတ် နှိပ်ပါ\n2️⃣ \"Video + Whisper အချိန် Gemini ဆီ ပို့မယ်\" ခလုတ် နှိပ်ပြီး Gemini က JSON ကို copy လုပ်လာပါ\n3️⃣ \"Clipboard ကနေ JSON ထည့်မယ်\" နှိပ်ပါ\n4️⃣ အသံထုတ်ပါ (ကိုယ့်အသံ / Nara)\n5️⃣ \"ဗီဒီယိုပေါင်းမယ်\" နှိပ်ပြီး Gallery ထဲ သိမ်းပါ",
+                    "Next steps:\n\n1. Tap Extract speech lines (Whisper)\n2. Tap Send video + Whisper times to Gemini and copy the JSON back\n3. Tap Paste JSON from clipboard\n4. Generate the voice\n5. Tap Merge video and save to Gallery"
+                ))
+                .setPositiveButton(t("နားလည်ပါပြီ", "Got it"), null)
+                .show()
         }
     }
 

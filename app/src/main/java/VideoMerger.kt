@@ -49,9 +49,9 @@ object VideoMerger {
         }
     }
 
-    fun merge(context: Context, video: Uri, wav: File, out: File, speed: Double, orientation: Int? = null) {
+    fun merge(context: Context, video: Uri, wav: File, out: File, speed: Double, orientation: Int? = null, onProgress: ((Int) -> Unit)? = null) {
         val frames = ArrayList<Frame>()
-        val audioFormat = encode(wav, frames)
+        val audioFormat = encode(wav, frames) { pct -> onProgress?.invoke(pct / 2) }
 
         val extractor = MediaExtractor()
         extractor.setDataSource(context, video, null)
@@ -70,6 +70,7 @@ object VideoMerger {
         val retriever = MediaMetadataRetriever()
         retriever.setDataSource(context, video)
         val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        val videoDurUs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.times(1000) ?: 0L
         retriever.release()
 
         val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -92,6 +93,10 @@ object VideoMerger {
                 if (n < 0) break
                 info.set(0, n, (extractor.sampleTime / speed).toLong(), extractor.sampleFlags)
                 muxer.writeSampleData(videoTrack, buf, info)
+                if (videoDurUs > 0) {
+                    val pct = 50 + (extractor.sampleTime.coerceAtLeast(0) * 45 / videoDurUs).toInt().coerceIn(0, 45)
+                    onProgress?.invoke(pct)
+                }
                 extractor.advance()
             }
             for (f in frames) {
@@ -202,7 +207,7 @@ object VideoMerger {
         }
     }
 
-    private fun encode(wav: File, frames: MutableList<Frame>): MediaFormat {
+    private fun encode(wav: File, frames: MutableList<Frame>, onProgress: ((Int) -> Unit)? = null): MediaFormat {
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 1)
         format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
         format.setInteger(MediaFormat.KEY_BIT_RATE, 128000)
@@ -221,6 +226,7 @@ object VideoMerger {
             val totalOut = (wavInfo.frames.toDouble() * RATE / wavInfo.sampleRate).roundToLong()
             var nextOut = 0L
             var inputDone = false
+            var lastPct = -1
             var outputDone = false
             while (!outputDone) {
                 if (!inputDone) {
@@ -258,6 +264,10 @@ object VideoMerger {
                             input.put(pcm.array())
                             codec.queueInputBuffer(i, 0, count * 2, time, 0)
                             nextOut += count
+                            if (totalOut > 0) {
+                                val pct = (nextOut * 100 / totalOut).toInt().coerceIn(0, 100)
+                                if (pct != lastPct) { lastPct = pct; onProgress?.invoke(pct) }
+                            }
                         }
                     }
                 }
