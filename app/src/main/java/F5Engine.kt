@@ -19,13 +19,13 @@ import java.util.zip.ZipInputStream
 object F5Engine {
 
     const val PACK_URL =
-        "https://github.com/oneplus34951/OneplusRecap/releases/download/f5-pack-v2/f5_model_pack.zip"
+        "https://github.com/oneplus34951/OneplusRecap/releases/download/f5-pack-v3/f5_model_pack.zip"
 
     private val REQUIRED = listOf(
         "F5_Preprocess.onnx", "F5_Transformer.onnx", "F5_Decode.onnx", "vocab.txt"
     )
     private const val MAX_ZIP_BYTES = 1200L * 1024 * 1024
-    private const val STEPS = 8
+    private const val STEPS = 6
     private const val HOP = 256
     const val RATE = 24000
 
@@ -196,29 +196,51 @@ object F5Engine {
                     f.write(buf.array())
                     written += a.size
                 }
-                for ((i, seg) in segs.withIndex()) {
+                // ဆက်တိုက် segment တွေကို အပိုင်းကြီးပေါင်းထုတ်သည် (reference ထပ်တွက်တာ လျော့ပြီး မြန်သည်)
+                val chunks = ArrayList<List<Seg>>()
+                var cur = ArrayList<Seg>()
+                var curSlot = 0.0
+                for (seg in segs) {
+                    val slot = maxOf(seg.end - seg.start, 0.0)
+                    if (cur.isNotEmpty() && (curSlot + slot > 20.0 || seg.start - cur.last().end > 1.5)) {
+                        chunks.add(cur); cur = ArrayList(); curSlot = 0.0
+                    }
+                    cur.add(seg); curSlot += slot
+                }
+                if (cur.isNotEmpty()) chunks.add(cur)
+                var doneSegs = 0
+                for (chunk in chunks) {
                     if (cancelled) throw Cancelled()
-                    progress(i + 1, segs.size)
-                    val slot = seg.end - seg.start
+                    doneSegs += chunk.size
+                    progress(doneSegs, segs.size)
+                    val slot = chunk.sumOf { maxOf(it.end - it.start, 0.0) }
+                    val chunkText = chunk.joinToString(" ") { it.text.trim() }
                     val key = java.security.MessageDigest.getInstance("SHA-256")
-                        .digest("$refKey\n$slot\n${seg.text}".toByteArray(Charsets.UTF_8))
+                        .digest("$refKey\nchunk6\n$slot\n$chunkText".toByteArray(Charsets.UTF_8))
                         .joinToString("") { "%02x".format(it) }
                     val cacheFile = File(cacheDir, "$key.wav")
                     val samples = if (cacheFile.length() > 44) {
                         readRefWav(cacheFile)
                     } else {
                         val generated = session.generate(
-                            refSamples, refText, seg.text,
+                            refSamples, refText, chunkText,
                             targetSeconds = if (slot > 0) slot * 0.95 else null
                         ) { _, _ -> }
                         writeWav(cacheFile, generated)
                         generated
                     }
-                    val begin = maxOf((seg.start * RATE).toLong(), written)
+                    val begin = maxOf((chunk.first().start * RATE).toLong(), written)
                     silence(begin - written)
                     written = begin
                     pcm(samples)
-                    spans.add(Seg(begin.toDouble() / RATE, written.toDouble() / RATE, seg.text))
+                    var acc = 0.0
+                    for (seg in chunk) {
+                        val frac = if (slot > 0) maxOf(seg.end - seg.start, 0.0) / slot else 1.0 / chunk.size
+                        val s0 = begin + (acc * samples.size).toLong()
+                        acc += frac
+                        val s1 = begin + (acc * samples.size).toLong()
+                        spans.add(Seg(s0.toDouble() / RATE, s1.toDouble() / RATE, seg.text))
+                    }
                 }
                 val endSample = (segs.last().end * RATE).toLong()
                 if (endSample > written) {
