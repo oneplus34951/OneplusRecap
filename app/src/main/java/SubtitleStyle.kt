@@ -212,10 +212,11 @@ object SubRender {
     }
 
     /** Scrolling text running right-to-left. */
-    fun drawMarquee(c: Canvas, w: Int, h: Int, e: EditState, t: Double) {
+    fun drawMarquee(c: Canvas, w: Int, h: Int, e: EditState, t: Double, preview: Boolean = false) {
         val text = e.mqText.trim()
         if (text.isEmpty()) return
-        if (e.mqDuration > 0f && t > e.mqDuration) return
+        if (!preview && t < e.mqStart) return
+        if (!preview && e.mqDuration > 0f && t > e.mqStart + e.mqDuration) return
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
         tp.textSize = w * 0.05f
         tp.typeface = e.mqTypeface ?: Typeface.DEFAULT
@@ -566,7 +567,7 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         val animated = edit.wmText.isNotBlank() && edit.wmMode != 0 && !dragging
         SubRender.drawWatermark(canvas, width, height, edit, tSec, animated, style.typeface)
         SubRender.drawOn(canvas, width, height, sample, style)
-        SubRender.drawMarquee(canvas, width, height, edit, tSec)
+        SubRender.drawMarquee(canvas, width, height, edit, tSec, preview = true)
         if (edit.fxEffect == 8) SubRender.drawRec(canvas, width, height, tSec)
         if (animated || (edit.borderStyle != 0 && edit.borderFx != 0) ||
             edit.mqText.isNotBlank() || edit.fxEffect == 8

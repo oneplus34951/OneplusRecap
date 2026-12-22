@@ -67,6 +67,7 @@ class EditState {
     var mqBgAlpha = 0.5f
     var mqSpeed = 0.25f // frame widths per second
     var mqDuration = 0f // seconds to show; 0 = whole video
+    var mqStart = 0f // start second in the video
     // source rotation metadata (0/90/180/270, clockwise to display);
     // baked into pixels on export so players that ignore rotation
     // metadata still show the video upright
@@ -127,7 +128,7 @@ class EditState {
         e.borderFx = borderFx; e.fxEffect = fxEffect
         e.mqText = mqText; e.mqPos = mqPos; e.mqFont = mqFont; e.mqTypeface = mqTypeface
         e.mqColor = mqColor; e.mqOutlineColor = mqOutlineColor
-        e.mqBgColor = mqBgColor; e.mqBgAlpha = mqBgAlpha; e.mqSpeed = mqSpeed; e.mqDuration = mqDuration
+        e.mqBgColor = mqBgColor; e.mqBgAlpha = mqBgAlpha; e.mqSpeed = mqSpeed; e.mqDuration = mqDuration; e.mqStart = mqStart
         e.srcRotation = srcRotation
         return e
     }

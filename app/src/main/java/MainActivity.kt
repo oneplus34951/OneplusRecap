@@ -2605,6 +2605,7 @@ Format:
         edit.mqBgAlpha = p.getFloat("e_mq_bga", 0.5f)
         edit.mqSpeed = p.getFloat("e_mq_speed", 0.25f)
         edit.mqDuration = p.getFloat("e_mq_duration", 0f)
+        edit.mqStart = p.getFloat("e_mq_start", 0f)
         val lf = File(filesDir, "logo.png")
         if (lf.exists()) edit.logo = BitmapFactory.decodeFile(lf.absolutePath)
     }
@@ -2662,6 +2663,7 @@ Format:
             .putFloat("e_mq_bga", edit.mqBgAlpha)
             .putFloat("e_mq_speed", edit.mqSpeed)
             .putFloat("e_mq_duration", edit.mqDuration)
+            .putFloat("e_mq_start", edit.mqStart)
             .apply()
     }
 
@@ -3452,7 +3454,12 @@ Format:
             { ((edit.mqSpeed - 0.05f) / 0.0075f).toInt() }, { "$it" }) {
             edit.mqSpeed = 0.05f + it * 0.0075f
         }
-        addSeek(layout, t("စာတန်းပြေး ပြမည့်အချိန်", "Scrolling text duration"), 12,
+        addSeek(layout, t("စာတန်းပြေး စပြမည့်အချိန်", "Scrolling text start time"), 12,
+            { (edit.mqStart / 5f).toInt() },
+            { "${it * 5} " + t("စက္ကန့်မှ", "sec") }) {
+            edit.mqStart = it * 5f
+        }
+        addSeek(layout, t("စာတန်းပြေး ပြမည့်ကြာချိန်", "Scrolling text duration"), 12,
             { (edit.mqDuration / 5f).toInt() },
             { if (it == 0) t("အမြဲ", "Always") else "${it * 5} " + t("စက္ကန့်", "sec") }) {
             edit.mqDuration = it * 5f
