@@ -143,6 +143,7 @@ class MainActivity : Activity() {
     private var isEn = false
     private var promptLang = 0
     private var narr = 0
+    private var dubMode = false
     private val enLocales = listOf(
         java.util.Locale.US,
         java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.KOREA, java.util.Locale.JAPAN, java.util.Locale("hi", "IN"), java.util.Locale("th", "TH"),
@@ -184,6 +185,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         themeDim = 0.60f // fixed
         narr = prefs.getInt("narr", 0).coerceIn(0, 11)
+        dubMode = prefs.getBoolean("dub_mode", false)
         cfgVal = prefs.getFloat("cfg", 3.0f).coerceIn(3.0f, 7.0f)
         naraVoice = prefs.getString("nara_voice", "") ?: ""
         themeBitmap = loadThemeBitmap()
@@ -1199,7 +1201,7 @@ Format:
         input.setText(txt.substring(a, b + 1))
         parseJson()
         guidePopup(t(
-            "JSON ထည့်ပြီးပါပြီ ✅ အသံထုတ်တဲ့ ခလုတ် (ကိုယ့်အသံ / Nara) ကို နှိပ်ပြီး အသံထုတ်ပါ",
+            if (dubMode) "JSON ထည့်ပြီးပါပြီ ✅ အသံထုတ်တဲ့ ခလုတ်ကို နှိပ်ပါ — ဇာတ်ကောင်တိုင်း ကိုယ့်အသံနဲ့ Dub ထုတ်ပေးပါမယ်" else "JSON ထည့်ပြီးပါပြီ ✅ အသံထုတ်တဲ့ ခလုတ် (ကိုယ့်အသံ / Nara) ကို နှိပ်ပြီး အသံထုတ်ပါ",
             "JSON added. Generate the voice (my voice / Nara)"
         ))
     }
@@ -1320,9 +1322,42 @@ Format:
         }
         val outLang = if (narr == 0) "Burmese" else langNames[langIdx()]
         val speedText = String.format(java.util.Locale.US, "%.1f", speed)
+
+        if (dubMode) {
+            val sampleDub = if (narr != 0) langSamples[langIdx()] else "မြန်မာစာသား"
+            val lenDub = if (narr == 0) {
+                "Write at most about " + String.format(java.util.Locale.US, "%.0f", 10.0 / speed) +
+                " Burmese characters per second of segment time, including spaces. Fill about 80 percent of that allowance, never exceed it."
+            } else {
+                "The reading time of a segment is its length divided by $speedText. Write only enough $outLang dialogue to be spoken naturally in that time (" +
+                langRates[langIdx()] + " of actual speech)."
+            }
+            val spokenDub = if (narr == 0) {
+                "Write SPOKEN Burmese the way people really talk, never bookish or translated-sounding text: တယ် not သည်, မယ် not မည်, ရဲ့ not ၏, မှာ not တွင်, နဲ့ not နှင့်, ဒါပေမဲ့ not သို့သော်. Never use ငါ, ကျွန်ုပ်, သင် or သူမ. Drop ကျွန်တော်/ကျွန်မ and ခင်ဗျာ/ရှင် unless the line truly needs them. Vary everyday endings (…ပါတယ်, …တယ်, …ခဲ့တယ်, …ပါမယ်, …ပါပြီ, …ပေါ့) and never end two segments in a row with the same verb and ending. No sound words or fillers (အား, အို, ဟာ, ဟင်, အင်း, Oh, Ah, 啊, 哎): a cry is said in real words (ကယ်ကြပါဦး, နာတယ်). Write personal names by their sound in Myanmar letters, never translate a name's meaning; titles and meaningful names become natural Burmese a viewer understands (for example 三太子 as နဂါးမင်းသားလေး). Myanmar letters only, no Latin or Chinese characters in the text. "
+            } else {
+                "Write natural spoken $outLang dialogue in each character's own tone, never word-for-word translation. No sound-word fillers. "
+            }
+            return "You are a dubbing script writer. Watch the attached video carefully. Below are speech lines transcribed from this same video by Whisper, each with its REAL start and end time in seconds. The lines may contain transcription errors; trust the video when they disagree.\\n\\n" +
+                "Write a $outLang DUB script: every segment is spoken AS the character on screen, in the first person, in their own tone and emotion. This is NOT recap narration: never describe characters from outside (never write things like 'he tells her' or 'in this scene she'), never summarise. Translate what each character actually says, the way a native speaker would say it. $spokenDub\\n\\n" +
+                "Rules:\\n" +
+                "- MOST IMPORTANT: keep the timing of every line EXACTLY as given. Never move dialogue earlier or later, never change the order.\\n" +
+                "- There are ${arr.length()} speech lines and the last one ends at " +
+                String.format(java.util.Locale.US, "%.1f", arr.getJSONObject(arr.length() - 1).getDouble("end")) +
+                " seconds. Cover ALL of them from first to last; never stop early. Check your last segment end equals that final end time.\\n" +
+                "- One segment per speech line with the same start and end. If two different characters speak inside one line, split it into consecutive segments inside that line's own time window, one per character, in order. If a line longer than about 8 seconds is one character, you may split it inside its own window.\\n" +
+                "- MULTI VOICE: every segment must say who speaks. Give each distinct character a stable speaker number (1, 2, 3, ...) used consistently through the whole video, and a type chosen from exactly: man, woman, old_man, old_woman, boy, girl. Judge the type from the video (face, age, voice). The same person always keeps the same speaker number and type.\\n" +
+                "- If there is a silent gap between lines, leave the gap empty.\\n" +
+                "- $lenDub\\n" +
+                "- The text of every segment must be in $outLang only.\\n" +
+                "- Output only a JSON array. No explanations, no markdown, no code fences.\\n\\n" +
+                "Format:\\n[{\\"start\\": 0.0, \\"end\\": 9.0, \\"speaker\\": 1, \\"type\\": \\"woman\\", \\"text\\": \\"$sampleDub\\"}]\\n\\n" +
+                "Speech lines:\\n" + linesText.toString()
+        }
+
         val style = if (narr == 0) {
             "Write natural spoken Burmese like a popular recap channel narrator retelling the story to viewers who cannot see the original dialogue. The segments together must read as ONE continuous flowing story, not separate sentences read one by one. Link events with connective clauses such as \"…မြင်လိုက်တဲ့အခါ…\", \"…ကြားလိုက်ရတဲ့အချိန်မှာ…\", \"…ပြီးတဲ့နောက်မှာတော့…\", \"ဒါပေမဲ့…\" and \"အဲဒီနောက်မှာတော့…\". Vary the endings: mix \"လိုက်တယ်\", \"သွားတယ်\", \"ခဲ့တယ်\", \"နေတယ်\", \"လိုက်တော့တယ်\". Do NOT end every segment with \"ပါတယ်\"; use it only occasionally. Do not repeat the subject (\"သူက\", \"သူမက\") at the start of every segment; once a character is introduced, continue with the action, and vary how each segment begins. Add the emotion and small story details that the lines imply (surprise, gratitude, fear, joy) so it sounds like storytelling, not a summary list.\n" +
             "Good example style: \"ငါးဖမ်းသမားလေးက နဂါးမင်းသားလေးကို လွှတ်ပေးလိုက်တဲ့အခါ မင်းသားလေးက ကျေးဇူးတင်လွန်းလို့ ဆုသုံးခု တောင်းခွင့်ပေးခဲ့တယ်\" and \"ဒါပေမဲ့ နောက်ဆုံးဆုကိုတော့ သူက ထူးထူးဆန်းဆန်း တောင်းလိုက်တော့တယ်\".\n" +
+            "Write SPOKEN Burmese only, never bookish or translated-sounding text: တယ် not သည်, မယ် not မည်, ရဲ့ not ၏, မှာ not တွင်, နဲ့ not နှင့်, ဒါပေမဲ့ not သို့သော်, ပြီးတော့ not ထို့နောက်. Never use သူမ, ၎င်း, ကျွန်ုပ် or သင်; call people by name or a simple role word. Third person storyteller voice: never speak as a character and never translate dialogue line by line. No sound words or fillers (အား, အို, ဟာ, ဟင်, အင်း, Oh, Ah, 啊, 哎); when someone laughs, gasps or screams, say so in words. Never close with …တာ ဖြစ်ပါတယ် or …ကြောင့် ဖြစ်ပါတယ်; end on the verb. Write personal names by their sound in Myanmar letters, never translate a name's meaning; titles and meaningful names become natural Burmese a viewer understands. Myanmar letters only in the text, no Latin or Chinese characters. " +
             "Bad example style (never write like this): \"သူက ဆုတောင်းလိုက်တယ်\", \"သူက ငွေရသွားတယ်\", \"သူက ပြောလိုက်တယ်\" — too short, choppy, repeated subject.\n"
         } else {
             "Write natural spoken $outLang like a recap channel retelling the story, as one continuous flowing story with connective clauses and varied sentence endings, not separate sentences read one by one. "
@@ -1904,7 +1939,7 @@ Format:
         stopPlayer()
         val now = speed
         val rate = voiceSpeed.toFloat()
-        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
+        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text, it.speaker, it.type) }
         val raw = cleanInput()
         val text = if (raw.isEmpty()) langSamples[langIdx()] else textToRead()
         val loc = enLocales[langIdx()]
@@ -2017,7 +2052,7 @@ Format:
         val text = textToRead()
         val now = speed
         val voiceRate = voiceSpeed
-        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
+        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text, it.speaker, it.type) }
             ?: listOf(Seg(0.0, 0.0, text))
         NaraEngine.cancelled = false
         runJob(t(
@@ -2062,7 +2097,7 @@ Format:
         stopPlayer()
         val text = textToRead()
         val now = speed
-        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
+        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text, it.speaker, it.type) }
             ?: listOf(Seg(0.0, 0.0, text))
         F5Engine.cancelled = false
         runJob(t("F5 အသံ ထုတ်နေသည်...", "Generating F5 voice...")) {
@@ -2119,10 +2154,190 @@ Format:
         }
     }
 
+
+    // ---------- Dub: ဇာတ်ကောင်တိုင်း ကိုယ့်အသံနဲ့ (Multi voice) ----------
+    private fun readWavMono44(f: File): FloatArray {
+        val b = f.readBytes()
+        if (b.size < 44) return FloatArray(0)
+        val bb = ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        var pos = 12; var channels = 1; var srcRate = 24000; var bits = 16
+        var dataStart = -1; var dataLen = 0
+        while (pos + 8 <= b.size) {
+            val id = String(b, pos, 4, Charsets.US_ASCII)
+            val size = bb.getInt(pos + 4)
+            if (id == "fmt ") {
+                channels = bb.getShort(pos + 10).toInt().coerceAtLeast(1)
+                srcRate = bb.getInt(pos + 12)
+                bits = bb.getShort(pos + 22).toInt()
+            } else if (id == "data") {
+                dataStart = pos + 8
+                dataLen = if (size < 0 || dataStart + size > b.size) b.size - dataStart else size
+                break
+            }
+            if (size < 0) break
+            pos += 8 + size + (size and 1)
+        }
+        if (dataStart < 0 || bits != 16) return FloatArray(0)
+        val frames = dataLen / (2 * channels)
+        val mono = FloatArray(frames)
+        for (i in 0 until frames) {
+            var sum = 0f
+            for (c in 0 until channels) sum += bb.getShort(dataStart + (i * channels + c) * 2) / 32768f
+            mono[i] = sum / channels
+        }
+        if (srcRate == 44100 || frames == 0) return mono
+        val outLen = (frames.toLong() * 44100 / srcRate).toInt()
+        val out = FloatArray(outLen)
+        val step = srcRate.toDouble() / 44100
+        for (i in 0 until outLen) {
+            val pp = i * step
+            val k = pp.toInt().coerceAtMost(frames - 1)
+            val k2 = (k + 1).coerceAtMost(frames - 1)
+            val fr = (pp - k).toFloat()
+            out[i] = mono[k] * (1 - fr) + mono[k2] * fr
+        }
+        return out
+    }
+
+    // pitch ပြောင်းပြီး ကြာချိန် မူလအတိုင်း ပြန်ထားခြင်း (resample + overlap-add stretch)
+    private fun pitchShift(a: FloatArray, factor: Double): FloatArray {
+        if (a.isEmpty() || factor in 0.97..1.03) return a
+        val rsLen = (a.size / factor).toInt().coerceAtLeast(1)
+        val rs = FloatArray(rsLen)
+        for (i in 0 until rsLen) {
+            val pp = i * factor
+            val k = pp.toInt().coerceAtMost(a.size - 1)
+            val k2 = (k + 1).coerceAtMost(a.size - 1)
+            val fr = (pp - k).toFloat()
+            rs[i] = a[k] * (1 - fr) + a[k2] * fr
+        }
+        val win = 1024; val hopOut = 256
+        val hopIn = hopOut * rs.size.toDouble() / a.size
+        val out = FloatArray(a.size + win)
+        val norm = FloatArray(a.size + win)
+        var inPos = 0.0; var outPos = 0
+        while (outPos < a.size) {
+            val start = inPos.toInt()
+            if (start >= rs.size) break
+            for (j in 0 until win) {
+                val idx = start + j
+                if (idx >= rs.size) break
+                val w = (0.5 - 0.5 * Math.cos(2 * Math.PI * j / (win - 1))).toFloat()
+                out[outPos + j] += rs[idx] * w
+                norm[outPos + j] += w
+            }
+            inPos += hopIn; outPos += hopOut
+        }
+        return FloatArray(a.size) { i ->
+            if (norm[i] > 0.01f) (out[i] / norm[i]).coerceIn(-1f, 1f) else 0f
+        }
+    }
+
+    private fun speakDub() {
+        prefs.edit().putString("input", cleanInput()).apply()
+        stopPlayer()
+        val now = speed
+        val rawSegs = segments()
+        if (rawSegs == null) {
+            status.text = t("Dub အတွက် JSON အရင် ထည့်ပါ", "Add the dub JSON first")
+            return
+        }
+        if (narr != 0) { speakEnglish(); return }
+        val segs = rawSegs.map { Seg(it.start / now, it.end / now, it.text, it.speaker, it.type) }
+        val female = listOf("shoon", "thazin")
+        val male = listOf("ko-banyar", "htet-myat")
+        fun pickVoice(seg: Seg): String? {
+            val pool = if (seg.type in listOf("woman", "old_woman", "girl")) female else male
+            val first = pool[Math.abs(seg.speaker) % pool.size]
+            val ordered = listOf(first) + pool + female + male
+            return ordered.firstOrNull { NaraEngine.isInstalled(naraDir(it)) }
+        }
+        if (segs.any { pickVoice(it) == null }) {
+            status.text = t(
+                "Dub အသံတွေအတွက် Nara အသံတွေ အရင် download လုပ်ပါ (အနည်းဆုံး ကျား ၁ + မ ၁)",
+                "Download Nara voices first for dubbing (at least one male + one female)"
+            )
+            return
+        }
+        NaraEngine.cancelled = false
+        runJob(t("Dub အသံ ထုတ်နေသည်...", "Generating dub voices...")) {
+            val began = System.currentTimeMillis()
+            val rate = 44100
+            val spans = ArrayList<Seg>()
+            val out = audioFile()
+            java.io.RandomAccessFile(out, "rw").use { f ->
+                f.setLength(0)
+                f.write(ByteArray(44))
+                var written = 0L
+                fun silence(samples: Long) {
+                    var left = samples * 2
+                    val zeros = ByteArray(65536)
+                    while (left > 0) {
+                        val k = minOf(left, zeros.size.toLong()).toInt()
+                        f.write(zeros, 0, k); left -= k
+                    }
+                }
+                for ((i, seg) in segs.withIndex()) {
+                    runOnUiThread {
+                        status.text = t(
+                            "Dub အသံ ထုတ်နေသည်... အပိုင်း ${i + 1}/${segs.size}",
+                            "Generating dub voices... part ${i + 1}/${segs.size}"
+                        )
+                    }
+                    if (seg.text.isBlank()) continue
+                    val voiceId = pickVoice(seg)!!
+                    val tmp = File(cacheDir, "dub_seg.wav")
+                    val typeSpeed = when (seg.type) {
+                        "old_man", "old_woman" -> 0.9
+                        "boy", "girl" -> 1.05
+                        else -> 1.0
+                    }
+                    NaraEngine.synthesize(naraDir(voiceId), seg.text, tmp, voiceSpeed * typeSpeed)
+                    var audio = readWavMono44(tmp)
+                    val basePitch = when (seg.type) {
+                        "man" -> 0.94; "woman" -> 1.06; "old_man" -> 0.78
+                        "old_woman" -> 0.88; "boy" -> 1.38; "girl" -> 1.55
+                        else -> 1.0
+                    }
+                    val pitch = basePitch * (1.0 + ((Math.abs(seg.speaker) % 3) - 1) * 0.04)
+                    audio = pitchShift(audio, pitch)
+                    val begin = maxOf((seg.start * rate).toLong(), written)
+                    silence(begin - written)
+                    written = begin
+                    val buf = ByteBuffer.allocate(audio.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    for (v in audio) buf.putShort((v.coerceIn(-1f, 1f) * 32767).toInt().toShort())
+                    f.write(buf.array())
+                    written += audio.size
+                    spans.add(Seg(begin.toDouble() / rate, written.toDouble() / rate, seg.text))
+                }
+                val endSample = (segs.last().end * rate).toLong()
+                if (endSample > written) { silence(endSample - written); written = endSample }
+                val head = ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                head.put("RIFF".toByteArray()).putInt(36 + (written * 2).toInt())
+                    .put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+                    .putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
+                    .put("data".toByteArray()).putInt((written * 2).toInt())
+                f.seek(0); f.write(head.array())
+            }
+            File(filesDir, "recap.srt").writeText(toSrt(spans))
+            writeSpans(spans, segs, now)
+            srcSpans = null
+            getSharedPreferences("recap", 0).edit().putFloat("speed", now.toFloat()).apply()
+            t(
+                "Dub အသံ ပြီးပါပြီ ✅ (${(System.currentTimeMillis() - began) / 1000} စက္ကန့်)",
+                "Dub voice done ✅ (${(System.currentTimeMillis() - began) / 1000} s)"
+            )
+        }
+    }
+
     private fun speak() {
         val over = jsonOverWarning()
         if (over.isNotEmpty()) {
             status.text = over
+            return
+        }
+        if (dubMode || (segments()?.any { it.type.isNotEmpty() } == true)) {
+            speakDub()
             return
         }
         if (narr != 0) {
@@ -2166,7 +2381,7 @@ Format:
         val text = textToRead()
         val now = speed
         val voice = voiceSpeed
-        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text) }
+        val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text, it.speaker, it.type) }
         runJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
             val e = engine ?: TtsEngine(modelDir(), voiceFile()).also { engine = it }
             e.cfg = cfgVal
@@ -2194,7 +2409,7 @@ Format:
         val arr = JSONArray(cleanInput())
         List(arr.length()) {
             val o = arr.getJSONObject(it)
-            Seg(o.getDouble("start"), o.getDouble("end"), o.getString("text"))
+            Seg(o.getDouble("start"), o.getDouble("end"), o.getString("text"), o.optInt("speaker", 0), o.optString("type", ""))
         }.takeIf { it.isNotEmpty() }
     } catch (e: Exception) {
         null
@@ -4680,10 +4895,29 @@ Format:
             val firstText = segments()?.firstOrNull()?.text
             if (firstText != null) sampleText = firstText
             frameWorker.execute { openRetriever(uri) }
-            guidePopup(t(
-                "ဗီဒီယို ရွေးပြီးပါပြီ ✅\n\"အသံစာသား အချိန်ထုတ်မယ် (Whisper)\" ခလုတ်ကို နှိပ်ပါ",
-                "Video chosen. Tap Extract speech lines (Whisper)"
-            ))
+            try {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle(t("ဗီဒီယို ရွေးပြီးပါပြီ ✅", "Video chosen"))
+                    .setMessage(t("ဒီဗီဒီယိုကို ဘယ်လိုလုပ်မလဲ?", "What do you want to make?"))
+                    .setPositiveButton("Recap လုပ်မယ်") { _, _ ->
+                        dubMode = false
+                        prefs.edit().putBoolean("dub_mode", false).apply()
+                        guidePopup(t(
+                            "\"အသံစာသား အချိန်ထုတ်မယ် (Whisper)\" ခလုတ်ကို နှိပ်ပါ",
+                            "Tap Extract speech lines (Whisper)"
+                        ))
+                    }
+                    .setNegativeButton("Dub လုပ်မယ်") { _, _ ->
+                        dubMode = true
+                        prefs.edit().putBoolean("dub_mode", true).apply()
+                        guidePopup(t(
+                            "Dub mode ရွေးပြီးပါပြီ ✅\n\"အသံစာသား အချိန်ထုတ်မယ် (Whisper)\" ခလုတ်ကို နှိပ်ပါ",
+                            "Dub mode chosen. Tap Extract speech lines (Whisper)"
+                        ))
+                    }
+                    .show()
+            } catch (e: Throwable) {
+            }
         }
     }
 

@@ -105,7 +105,7 @@ class EnglishTts(context: Context, private val locale: Locale, voiceName: String
     }
 
     // စာတစ်ကြောင်းကို အသံထုတ်ပြီး mono float (44100 Hz) ပြန်ပေးသည်
-    private fun speak(text: String, speechRate: Float): FloatArray {
+    private fun speak(text: String, speechRate: Float, pitch: Float = 1.0f): FloatArray {
         val engine = tts ?: throw IllegalStateException("TTS မစတင်ရသေးပါ")
         val file = File.createTempFile("entts", ".wav")
         try {
@@ -113,6 +113,7 @@ class EnglishTts(context: Context, private val locale: Locale, voiceName: String
             waiting = latch
             failed = false
             engine.setSpeechRate(speechRate.coerceIn(0.3f, 3.0f))
+            try { engine.setPitch(pitch.coerceIn(0.5f, 2.0f)) } catch (e: Throwable) {}
             val r = engine.synthesizeToFile(text, Bundle(), file, "u" + System.nanoTime())
             if (r != TextToSpeech.SUCCESS) throw IllegalStateException("synthesizeToFile failed [" + detail() + "]")
             if (!latch.await(90, TimeUnit.SECONDS)) throw IllegalStateException("TTS timeout [" + detail() + "]")
@@ -222,18 +223,27 @@ class EnglishTts(context: Context, private val locale: Locale, voiceName: String
             for ((i, s) in segs.withIndex()) {
                 progress(i + 1, segs.size)
                 if (s.text.isBlank()) continue
-                var audio = speak(s.text, speechRate)
+                val basePitch = when (s.type) {
+                    "man" -> 0.88f; "woman" -> 1.12f; "old_man" -> 0.72f
+                    "old_woman" -> 0.92f; "boy" -> 1.45f; "girl" -> 1.65f
+                    else -> 1.0f
+                }
+                val pitch = basePitch * (1.0f + ((s.speaker % 3) - 1) * 0.05f)
+                val typeRate = speechRate * when (s.type) {
+                    "old_man", "old_woman" -> 0.88f; "boy", "girl" -> 1.08f; else -> 1.0f
+                }
+                var audio = speak(s.text, typeRate, pitch)
                 val slot = s.end - s.start
                 val natural = audio.size.toDouble() / rate
                 // အချိန်ကွက်ထက် ရှည်ရင် engine ကိုယ်တိုင် မြန်အောင် ပြန်ထုတ် (အသံမြင့်မပြောင်း)
                 if (slot > 0.3 && natural > slot) {
-                    val faster = (speechRate * natural / slot).toFloat().coerceAtMost(speechRate * 2.2f)
-                    audio = speak(s.text, faster)
+                    val faster = (typeRate * natural / slot).toFloat().coerceAtMost(typeRate * 2.2f)
+                    audio = speak(s.text, faster, pitch)
                 } else if (slot > 0.3 && natural < slot * 0.8) {
                     // အသံတိုနေရင် ကွက်ရဲ့ ~92% ပြည့်အောင် ဖြည်းဖြည်း ပြန်ဖတ်
-                    val slower = (speechRate * natural / (slot * 0.92)).toFloat()
-                        .coerceAtLeast(speechRate / 1.35f)
-                    audio = speak(s.text, slower)
+                    val slower = (typeRate * natural / (slot * 0.92)).toFloat()
+                        .coerceAtLeast(typeRate / 1.35f)
+                    audio = speak(s.text, slower, pitch)
                 }
                 val begin = maxOf((s.start * rate).toLong(), written)
                 silence(begin - written)

@@ -14,7 +14,7 @@ import java.util.zip.ZipInputStream
 import kotlin.math.ceil
 import kotlin.math.exp
 
-class Seg(val start: Double, val end: Double, val text: String)
+class Seg(val start: Double, val end: Double, val text: String, val speaker: Int = 0, val type: String = "")
 
 /**
  * Myanmar TTS engine.
