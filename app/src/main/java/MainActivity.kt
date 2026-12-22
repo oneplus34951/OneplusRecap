@@ -1337,21 +1337,21 @@ Format:
             } else {
                 "Write natural spoken $outLang dialogue in each character's own tone, never word-for-word translation. No sound-word fillers. "
             }
-            return "You are a dubbing script writer. Watch the attached video carefully. Below are speech lines transcribed from this same video by Whisper, each with its REAL start and end time in seconds. The lines may contain transcription errors; trust the video when they disagree.\\n\\n" +
-                "Write a $outLang DUB script: every segment is spoken AS the character on screen, in the first person, in their own tone and emotion. This is NOT recap narration: never describe characters from outside (never write things like 'he tells her' or 'in this scene she'), never summarise. Translate what each character actually says, the way a native speaker would say it. $spokenDub\\n\\n" +
-                "Rules:\\n" +
-                "- MOST IMPORTANT: keep the timing of every line EXACTLY as given. Never move dialogue earlier or later, never change the order.\\n" +
+            return "You are a dubbing script writer. Watch the attached video carefully. Below are speech lines transcribed from this same video by Whisper, each with its REAL start and end time in seconds. The lines may contain transcription errors; trust the video when they disagree.\n\n" +
+                "Write a $outLang DUB script: every segment is spoken AS the character on screen, in the first person, in their own tone and emotion. This is NOT recap narration: never describe characters from outside (never write things like 'he tells her' or 'in this scene she'), never summarise. Translate what each character actually says, the way a native speaker would say it. $spokenDub\n\n" +
+                "Rules:\n" +
+                "- MOST IMPORTANT: keep the timing of every line EXACTLY as given. Never move dialogue earlier or later, never change the order.\n" +
                 "- There are ${arr.length()} speech lines and the last one ends at " +
                 String.format(java.util.Locale.US, "%.1f", arr.getJSONObject(arr.length() - 1).getDouble("end")) +
-                " seconds. Cover ALL of them from first to last; never stop early. Check your last segment end equals that final end time.\\n" +
-                "- One segment per speech line with the same start and end. If two different characters speak inside one line, split it into consecutive segments inside that line's own time window, one per character, in order. If a line longer than about 8 seconds is one character, you may split it inside its own window.\\n" +
-                "- MULTI VOICE: every segment must say who speaks. Give each distinct character a stable speaker number (1, 2, 3, ...) used consistently through the whole video, and a type chosen from exactly: man, woman, old_man, old_woman, boy, girl. Judge the type from the video (face, age, voice). The same person always keeps the same speaker number and type.\\n" +
-                "- If there is a silent gap between lines, leave the gap empty.\\n" +
-                "- $lenDub\\n" +
-                "- The text of every segment must be in $outLang only.\\n" +
-                "- Output only a JSON array. No explanations, no markdown, no code fences.\\n\\n" +
-                "Format:\\n[{\\"start\\": 0.0, \\"end\\": 9.0, \\"speaker\\": 1, \\"type\\": \\"woman\\", \\"text\\": \\"$sampleDub\\"}]\\n\\n" +
-                "Speech lines:\\n" + linesText.toString()
+                " seconds. Cover ALL of them from first to last; never stop early. Check your last segment end equals that final end time.\n" +
+                "- One segment per speech line with the same start and end. If two different characters speak inside one line, split it into consecutive segments inside that line's own time window, one per character, in order. If a line longer than about 8 seconds is one character, you may split it inside its own window.\n" +
+                "- MULTI VOICE: every segment must say who speaks. Give each distinct character a stable speaker number (1, 2, 3 and so on) used consistently through the whole video, and a type chosen from exactly: man, woman, old_man, old_woman, boy, girl. Judge the type from the video (face, age, voice). The same person always keeps the same speaker number and type.\n" +
+                "- If there is a silent gap between lines, leave the gap empty.\n" +
+                "- $lenDub\n" +
+                "- The text of every segment must be in $outLang only.\n" +
+                "- Output only a JSON array. No explanations, no markdown, no code fences.\n\n" +
+                "Format:\n[{\"start\": 0.0, \"end\": 9.0, \"speaker\": 1, \"type\": \"woman\", \"text\": \"$sampleDub\"}]\n\n" +
+                "Speech lines:\n" + linesText.toString()
         }
 
         val style = if (narr == 0) {
