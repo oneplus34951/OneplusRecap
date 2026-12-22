@@ -194,6 +194,7 @@ class MainActivity : Activity() {
         loadStyle()
         TtsEngine.migrateLegacyVoice(modelDir(), voiceFile())
         buildUi(true)
+        startButtonLights()
         showSplash()
     }
 
@@ -398,7 +399,7 @@ Format:
         b.isAllCaps = false
         b.stateListAnimator = null
         b.setTypeface(null, Typeface.BOLD)
-        if (pad) b.setPadding(dp(14), dp(12), dp(14), dp(12))
+        if (pad) b.setPadding(dp(12), dp(10), dp(12), dp(10))
         if (b.tag != "preview") b.tag = "g"
     }
 
@@ -408,9 +409,9 @@ Format:
                 // Preview အောက် ခလုတ်တွေက ကြီးထားတဲ့အတိုင်း ထားမယ်
             } else {
                 if (v.tag != "g") glassBtn(v, glassTints[glassIdx++ % glassTints.size])
-                if (v.textSize / resources.displayMetrics.scaledDensity > 13.5f) v.textSize = 13.5f
-                v.minHeight = dp(52)
-                v.minimumHeight = dp(52)
+                if (v.textSize / resources.displayMetrics.scaledDensity > 13f) v.textSize = 13f
+                v.minHeight = dp(46)
+                v.minimumHeight = dp(46)
             }
         } else if (v is EditText) {
             v.background = GradientDrawable().apply {
@@ -449,6 +450,51 @@ Format:
             }
             for (i in 0 until v.childCount) applyGlass(v.getChildAt(i))
         }
+    }
+
+
+    // Preview ခလုတ်တွေ ရောင်စုံမီး အစဉ်လိုက် လှည့်လင်း၊ ကျန်ခလုတ်တွေ blink
+    private var btnAnimOn = false
+    private var btnTick = 0
+    private val btnHandler = Handler(Looper.getMainLooper())
+    private fun collectButtons(v: View, preview: MutableList<Button>, others: MutableList<Button>) {
+        if (v is Button) {
+            if (v.tag == "preview") preview.add(v) else others.add(v)
+        } else if (v is ViewGroup) {
+            for (i in 0 until v.childCount) collectButtons(v.getChildAt(i), preview, others)
+        }
+    }
+    private fun startButtonLights() {
+        if (btnAnimOn) return
+        btnAnimOn = true
+        val rainbow = intArrayOf(
+            0xFFFF1744.toInt(), 0xFFFF9100.toInt(), 0xFFFFEA00.toInt(),
+            0xFF00E676.toInt(), 0xFF00B0FF.toInt(), 0xFF651FFF.toInt(), 0xFFFF4081.toInt()
+        )
+        btnHandler.post(object : Runnable {
+            override fun run() {
+                if (!btnAnimOn) return
+                try {
+                    val preview = ArrayList<Button>(); val others = ArrayList<Button>()
+                    collectButtons(window.decorView, preview, others)
+                    btnTick++
+                    for ((i, b) in preview.withIndex()) {
+                        val phase = (i + btnTick) % rainbow.size
+                        val lit = phase == 0 || phase == 1
+                        b.foreground = GradientDrawable().apply {
+                            cornerRadius = dp(22).toFloat()
+                            setColor(0x00000000)
+                            setStroke(dp(if (lit) 3 else 1), if (lit) rainbow[i % rainbow.size] else 0x55FFFFFF)
+                        }
+                        b.alpha = if (lit) 1.0f else 0.88f
+                    }
+                    val blink = 0.86f + 0.14f * (0.5f + 0.5f * Math.sin(btnTick * 0.55).toFloat())
+                    for (b in others) b.alpha = blink
+                } catch (e: Throwable) {
+                }
+                btnHandler.postDelayed(this, 160)
+            }
+        })
     }
 
     private fun loadThemeBitmap(): Bitmap? = try {
@@ -4922,6 +4968,8 @@ Format:
     }
 
     override fun onDestroy() {
+        btnAnimOn = false
+
         try { recorder?.stop() } catch (e: Throwable) { }
         recorder = null
         player?.release()
