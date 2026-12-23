@@ -122,10 +122,11 @@ object AsrEngine {
                     recognizer.decode(stream)
                     val text = recognizer.getResult(stream).text.trim()
                     if (text.isNotEmpty()) {
+                        val (onset, offset) = speechBounds(chunk, 16000)
                         lines.add(
                             Line(
-                                range.first / 16000.0,
-                                (range.last + 1) / 16000.0,
+                                (range.first + onset) / 16000.0,
+                                (range.first + offset) / 16000.0,
                                 text
                             )
                         )
@@ -157,10 +158,10 @@ object AsrEngine {
         return out
     }
 
-    // ၈–၁၅ စက္ကန့် အပိုင်းတွေအဖြစ် ဖြတ်မယ်၊ ဖြတ်တဲ့နေရာကို အတိတ်ဆိတ်ဆုံး နေရာမှာ ရွေးမယ်
+    // ၄–၈ စက္ကန့် အပိုင်းတွေအဖြစ် ဖြတ်မယ်၊ ဖြတ်တဲ့နေရာကို အတိတ်ဆိတ်ဆုံး နေရာမှာ ရွေးမယ်
     private fun splitAtSilences(samples: FloatArray, rate: Int): List<IntRange> {
-        val minLen = 8 * rate
-        val maxLen = 15 * rate
+        val minLen = 4 * rate
+        val maxLen = 8 * rate
         val frame = rate / 10 // 0.1s
         val ranges = mutableListOf<IntRange>()
         var start = 0
@@ -192,6 +193,32 @@ object AsrEngine {
             start = bestPos
         }
         return ranges.filter { it.last - it.first > rate / 2 }
+    }
+
+    // chunk ထဲမှာ စကား တကယ် စပြော/ဆုံးတဲ့ နေရာကို energy နဲ့ ရှာမယ်
+    private fun speechBounds(chunk: FloatArray, rate: Int): Pair<Int, Int> {
+        val frame = rate / 20 // 0.05s
+        if (chunk.size < frame * 2) return 0 to chunk.size
+        val frames = chunk.size / frame
+        val energy = DoubleArray(frames)
+        var peak = 0.0
+        for (f in 0 until frames) {
+            var sum = 0.0
+            var i = f * frame
+            val end = i + frame
+            while (i < end) { sum += abs(chunk[i].toDouble()); i += 4 }
+            energy[f] = sum
+            if (sum > peak) peak = sum
+        }
+        val threshold = max(peak * 0.08, 1e-6)
+        var first = 0
+        while (first < frames && energy[first] < threshold) first++
+        var last = frames - 1
+        while (last > first && energy[last] < threshold) last--
+        if (first >= frames) return 0 to chunk.size
+        val onset = max(0, first * frame - frame / 2)
+        val offset = min(chunk.size, (last + 1) * frame + frame / 2)
+        return onset to offset
     }
 
     // အသံ level စစ်ဖို့ (status မှာ ပြဖို့)

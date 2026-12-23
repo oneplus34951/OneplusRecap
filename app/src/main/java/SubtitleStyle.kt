@@ -235,7 +235,13 @@ object SubRender {
             c.drawRect(RectF(0f, cy - stripH / 2, w.toFloat(), cy + stripH / 2), bp)
         }
         val cycle = w + textW
-        val travelled = (t * e.mqSpeed.toDouble() * w) % cycle
+        val lt = if (preview) t else t - e.mqStart
+        val travelled = if (!preview && e.mqDuration > 0f) {
+            // enter from the right at mqStart, fully exit left by mqStart+duration
+            (lt / e.mqDuration).coerceIn(0.0, 1.0) * cycle
+        } else {
+            (lt * e.mqSpeed.toDouble() * w) % cycle
+        }
         val x = (w - travelled).toFloat()
         val baseline = cy - (tp.descent() + tp.ascent()) / 2
         val op = TextPaint(tp)
