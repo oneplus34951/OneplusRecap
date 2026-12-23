@@ -789,7 +789,7 @@ Format:
         layout.addView(speakBtn)
         layout.addView(mergeBtn)
         layout.addView(Button(this).apply {
-            text = "Video Save to Gallery"
+            text = t("ဗီဒီယိုသိမ်းမယ်", "Save video")
             setOnClickListener { saveVideoFile(File(filesDir, "recap.mp4"), "recap_") }
         })
         sectionViews[12] = label("━━ Fairuse ━━")
@@ -1345,7 +1345,8 @@ Format:
                 "- There are ${arr.length()} speech lines and the last one ends at " +
                 String.format(java.util.Locale.US, "%.1f", arr.getJSONObject(arr.length() - 1).getDouble("end")) +
                 " seconds. Cover ALL of them from first to last; never stop early. Check your last segment end equals that final end time.\n" +
-                "- One segment per speech line with the same start and end. If two different characters speak inside one line, split it into consecutive segments inside that line's own time window, one per character, in order. If a line longer than about 8 seconds is one character, you may split it inside its own window.\n" +
+                "- SENTENCE BY SENTENCE, like real dubbing: translate EVERY sentence the characters speak, in order, one segment per sentence. NEVER merge sentences, NEVER summarise, NEVER drop a sentence. If the original says three sentences, the dub must say three sentences. If one speech line contains several sentences, split that line's time window into consecutive segments, one per sentence, dividing the time in proportion to each sentence's length. If two different characters speak inside one line, split per character as well.\n" +
+                "- COUNT CHECK before answering: count the sentences in the speech lines and count your segments. Your segment count must be at least the number of speech lines (${arr.length()}) and close to the number of original sentences. If it is much smaller, you have summarised: rewrite sentence by sentence.\n" +
                 "- MULTI VOICE: every segment must say who speaks. Give each distinct character a stable speaker number (1, 2, 3 and so on) used consistently through the whole video, and a type chosen from exactly: man, woman, old_man, old_woman, boy, girl. Judge the type from the video (face, age, voice). The same person always keeps the same speaker number and type.\n" +
                 "- If there is a silent gap between lines, leave the gap empty.\n" +
                 "- $lenDub\n" +
@@ -4771,6 +4772,18 @@ Format:
             }
             val over = jsonOverWarning()
             if (over.isNotEmpty()) sb.append(over).append("\n")
+            if (dubMode) {
+                try {
+                    val asr = org.json.JSONArray(File(filesDir, "asr_lines.json").readText())
+                    if (arr.length() < asr.length()) {
+                        sb.append(t(
+                            "⚠️ Dub segment ${arr.length()} ခုပဲ ရှိပြီး မူရင်း စကား line ${asr.length()} ခု ရှိပါတယ် — Gemini က စာကြောင်းတွေ ပေါင်း/အကျဉ်းချုပ်ထားနိုင်ပါတယ်။ JSON အသစ် ပြန်တောင်းကြည့်ပါနော်\n",
+                            "⚠️ Only ${arr.length()} dub segments for ${asr.length()} original speech lines - Gemini may have merged or summarised sentences. Consider asking for a fresh JSON\n"
+                        ))
+                    }
+                } catch (e: Exception) {
+                }
+            }
             status.text = sb.toString()
         } catch (e: Exception) {
             status.text = t("JSON မမှန်ပါ: ${e.message}", "Invalid JSON: ${e.message}")
