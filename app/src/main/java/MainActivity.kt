@@ -194,7 +194,6 @@ class MainActivity : Activity() {
         loadStyle()
         TtsEngine.migrateLegacyVoice(modelDir(), voiceFile())
         buildUi(true)
-        startButtonLights()
         showSplash()
     }
 
@@ -453,50 +452,6 @@ Format:
     }
 
 
-    // Preview ခလုတ်တွေ ရောင်စုံမီး အစဉ်လိုက် လှည့်လင်း၊ ကျန်ခလုတ်တွေ blink
-    private var btnAnimOn = false
-    private var btnTick = 0
-    private val btnHandler = Handler(Looper.getMainLooper())
-    private fun collectButtons(v: View, preview: MutableList<Button>, others: MutableList<Button>) {
-        if (v is Button) {
-            if (v.tag == "preview") preview.add(v) else others.add(v)
-        } else if (v is ViewGroup) {
-            for (i in 0 until v.childCount) collectButtons(v.getChildAt(i), preview, others)
-        }
-    }
-    private fun startButtonLights() {
-        if (btnAnimOn) return
-        btnAnimOn = true
-        val rainbow = intArrayOf(
-            0xFFFF1744.toInt(), 0xFFFF9100.toInt(), 0xFFFFEA00.toInt(),
-            0xFF00E676.toInt(), 0xFF00B0FF.toInt(), 0xFF651FFF.toInt(), 0xFFFF4081.toInt()
-        )
-        btnHandler.post(object : Runnable {
-            override fun run() {
-                if (!btnAnimOn) return
-                try {
-                    val preview = ArrayList<Button>(); val others = ArrayList<Button>()
-                    collectButtons(window.decorView, preview, others)
-                    btnTick++
-                    for ((i, b) in preview.withIndex()) {
-                        val phase = (i + btnTick) % rainbow.size
-                        val lit = phase == 0 || phase == 1
-                        b.foreground = GradientDrawable().apply {
-                            cornerRadius = dp(22).toFloat()
-                            setColor(0x00000000)
-                            setStroke(dp(if (lit) 3 else 1), if (lit) rainbow[i % rainbow.size] else 0x55FFFFFF)
-                        }
-                        b.alpha = if (lit) 1.0f else 0.88f
-                    }
-                    val blink = 0.86f + 0.14f * (0.5f + 0.5f * Math.sin(btnTick * 0.55).toFloat())
-                    for (b in others) b.alpha = blink
-                } catch (e: Throwable) {
-                }
-                btnHandler.postDelayed(this, 160)
-            }
-        })
-    }
-
     private fun loadThemeBitmap(): Bitmap? = try {
         val f = File(filesDir, "theme_bg.jpg")
         if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
@@ -733,7 +688,7 @@ Format:
             }
         }
         val mergeBtn = Button(this).apply {
-            text = t("ဗီဒီယိုပေါင်းမယ် Fairuse မသုံးထား", "Merge video (without Fairuse)")
+            text = t("ဗီဒီယိုပေါင်းမယ်", "Merge video")
             glassBtn(this, 0xFFE53935.toInt())
             setOnClickListener { burnVideo() }
         }
@@ -834,7 +789,7 @@ Format:
         layout.addView(speakBtn)
         layout.addView(mergeBtn)
         layout.addView(Button(this).apply {
-            text = t("Save (Fairuse မသုံးထားတဲ့ဗီဒီယို ➡️ Save to Gallery", "Save (video without Fairuse ➡️ Save to Gallery)")
+            text = "Video Save to Gallery"
             setOnClickListener { saveVideoFile(File(filesDir, "recap.mp4"), "recap_") }
         })
         sectionViews[12] = label("━━ Fairuse ━━")
@@ -2263,8 +2218,25 @@ Format:
         val norm = FloatArray(a.size + win)
         var inPos = 0.0; var outPos = 0
         while (outPos < a.size) {
-            val start = inPos.toInt()
+            var start = inPos.toInt()
             if (start >= rs.size) break
+            // WSOLA: align the next grain with the output tail to avoid phasiness/noise
+            if (outPos >= hopOut) {
+                var best = start; var bestScore = Double.NEGATIVE_INFINITY
+                val lo = maxOf(0, start - 256); val hi = minOf(rs.size - hopOut, start + 256)
+                var cand = lo
+                while (cand <= hi) {
+                    var score = 0.0
+                    var j = 0
+                    while (j < hopOut) {
+                        score += out[outPos - hopOut + j].toDouble() * rs[cand + j]
+                        j += 4
+                    }
+                    if (score > bestScore) { bestScore = score; best = cand }
+                    cand += 4
+                }
+                start = best
+            }
             for (j in 0 until win) {
                 val idx = start + j
                 if (idx >= rs.size) break
@@ -2341,11 +2313,11 @@ Format:
                     NaraEngine.synthesize(naraDir(voiceId), seg.text, tmp, voiceSpeed * typeSpeed)
                     var audio = readWavMono44(tmp)
                     val basePitch = when (seg.type) {
-                        "man" -> 0.94; "woman" -> 1.06; "old_man" -> 0.78
-                        "old_woman" -> 0.88; "boy" -> 1.38; "girl" -> 1.55
+                        "man" -> 0.97; "woman" -> 1.03; "old_man" -> 0.85
+                        "old_woman" -> 0.92; "boy" -> 1.25; "girl" -> 1.35
                         else -> 1.0
                     }
-                    val pitch = basePitch * (1.0 + ((Math.abs(seg.speaker) % 3) - 1) * 0.04)
+                    val pitch = basePitch * (1.0 + ((Math.abs(seg.speaker) % 3) - 1) * 0.02)
                     audio = pitchShift(audio, pitch)
                     val begin = maxOf((seg.start * rate).toLong(), written)
                     silence(begin - written)
@@ -4975,7 +4947,6 @@ Format:
     }
 
     override fun onDestroy() {
-        btnAnimOn = false
 
         try { recorder?.stop() } catch (e: Throwable) { }
         recorder = null
