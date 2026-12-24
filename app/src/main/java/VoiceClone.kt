@@ -45,7 +45,7 @@ import kotlin.math.sqrt
 object VoiceClone {
 
     const val SAMPLE_RATE = 44100
-    private const val MIN_SPEECH_SEC = 3.0
+    private const val MIN_SPEECH_SEC = 2.0
     private const val TARGET_CHUNK_SEC = 9.0
 
     class CloneStats(
@@ -74,8 +74,8 @@ object VoiceClone {
         val speechSeconds = speech.size.toDouble() / SAMPLE_RATE
         require(speechSeconds >= MIN_SPEECH_SEC) {
             "အသံ တိုလွန်းပါတယ် (စကားသံ ${"%.1f".format(speechSeconds)} စက္ကန့်ပဲ ရပါတယ်) — " +
-                "အနည်းဆုံး ၁၀ စက္ကန့်၊ အကောင်းဆုံး ၃၀–၄၅ စက္ကန့် သွင်းပေးပါ / " +
-                "recording too short, please record at least 10 s (30-45 s is best)"
+                "အနည်းဆုံး ၈ စက္ကန့်လောက် သွင်းပေးပါ / " +
+                "recording too short, please record about 8-10 s"
         }
 
         // Balanced chunks of roughly TARGET_CHUNK_SEC so no chunk is a tiny

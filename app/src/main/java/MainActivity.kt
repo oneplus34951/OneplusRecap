@@ -404,6 +404,7 @@ Format:
 
     private fun applyGlass(v: View) {
         if (v is Button) {
+            v.setTypeface(null, Typeface.BOLD)
             if (v.tag == "preview") {
                 // Preview အောက် ခလုတ်တွေက ကြီးထားတဲ့အတိုင်း ထားမယ်
             } else {
@@ -432,6 +433,7 @@ Format:
             // စာတန်းတွေ အားလုံး အဖြူရောင် + အရိပ်နဲ့ နောက်ခံပုံပေါ်မှာ ထင်ရှားအောင်
             // (tag "keep" = ကိုယ်ပိုင်အရောင် ထားမယ်၊ ဥပမာ Nara credit စာသား)
             if (v.tag != "keep") v.setTextColor(Color.WHITE)
+            v.setTypeface(null, Typeface.BOLD)
             v.setShadowLayer(6f, 0f, 2f, 0xFF000000.toInt())
         } else if (v is ViewGroup) {
             if (v is Spinner) {
@@ -443,6 +445,7 @@ Format:
                 v.post {
                     (v.selectedView as? TextView)?.apply {
                         setTextColor(Color.WHITE)
+                        setTypeface(null, Typeface.BOLD)
                         setShadowLayer(6f, 0f, 2f, 0xFF000000.toInt())
                     }
                 }
@@ -542,14 +545,14 @@ Format:
         }
         val cloneScript = TextView(this).apply {
             text = t(
-                "ကိုယ့်အသံ clone လုပ်ရန် — တိတ်ဆိတ်တဲ့နေရာမှာ ဖုန်းကို ပါးစပ်နဲ့ တစ်ပေလောက်အကွာထားပြီး အောက်ကစာကို recap ဖတ်တဲ့အသံမျိုးနဲ့ ၃၀–၄၅ စက္ကန့်လောက် ဖတ်သွင်းပါ:\n" +
+                "ကိုယ့်အသံ clone လုပ်ရန် — တိတ်ဆိတ်တဲ့နေရာမှာ ဖုန်းကို ပါးစပ်နဲ့ တစ်ပေလောက်အကွာထားပြီး အောက်ကစာကို recap ဖတ်တဲ့အသံမျိုးနဲ့ ၈–၁၀ စက္ကန့်လောက် ဖတ်သွင်းပါ:\n" +
                     "မင်္ဂလာပါ။ ဒီနေ့တော့ စိတ်ဝင်စားဖို့ကောင်းတဲ့ ဇာတ်လမ်းလေးတစ်ခုကို အကျဉ်းချုပ် ပြောပြပေးသွားမှာပါ။ " +
                     "ဇာတ်လမ်းရဲ့ အစပိုင်းမှာတော့ အဓိကဇာတ်ကောင်ဟာ သာမန်ဘဝလေးကို ဖြတ်သန်းနေခဲ့ပါတယ်။ " +
                     "ဒါပေမဲ့ တစ်နေ့မှာတော့ မမျှော်လင့်ထားတဲ့ အဖြစ်အပျက်တစ်ခု ဖြစ်လာခဲ့ပြီး သူ့ဘဝ တစ်ခုလုံး ပြောင်းလဲသွားခဲ့ပါတယ်။ " +
                     "အခက်အခဲတွေ အများကြီးနဲ့ ရင်ဆိုင်ရပေမဲ့ သူဟာ လက်မလျှော့ဘဲ ကြိုးစားခဲ့ပါတယ်။ " +
                     "နောက်ဆုံးမှာတော့ ဘာတွေ ဆက်ဖြစ်လာမလဲဆိုတာ အတူတူ ကြည့်လိုက်ကြရအောင်။",
                 "To clone your voice: in a quiet place, hold the phone about a foot from your mouth " +
-                    "and read the Burmese script in the app (switch to Myanmar) in your recap voice for 30-45 seconds. " +
+                    "and read the Burmese script in the app (switch to Myanmar) in your recap voice for 8-10 seconds. " +
                     "Or pick a clean recording of your voice with the button below."
             )
             textSize = 14f
@@ -1571,8 +1574,8 @@ Format:
                 } else {
                     t(
                         "အသံသွင်းနေသည်... $sec စက္ကန့် (အသံအဆင့် ${levelDb.toInt()} dB)\n" +
-                            "၃၀–၄၅ စက္ကန့်လောက် ဖတ်ပြီးမှ ရပ်ပါ",
-                        "Recording... $sec s (level ${levelDb.toInt()} dB)\nRead for 30-45 s, then stop"
+                            "၈–၁၀ စက္ကန့်လောက် ဖတ်ပြီးမှ ရပ်ပါ",
+                        "Recording... $sec s (level ${levelDb.toInt()} dB)\nRead for 8-10 s, then stop"
                     )
                 }
             }
