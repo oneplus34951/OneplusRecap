@@ -149,6 +149,11 @@ class MainActivity : Activity() {
     private var promptLang = 0
     private var narr = 0
     private var dubMode = false
+    // Chunked text-prompt mode (BurmaCatAi style): Whisper lines in small parts
+    private var chunkIndex = 0
+    private var chunkSegs = org.json.JSONArray()
+    private var chunkCopyBtn: Button? = null
+    private var chunkPasteBtn: Button? = null
     private val enLocales = listOf(
         java.util.Locale.US,
         java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.KOREA, java.util.Locale.JAPAN, java.util.Locale("hi", "IN"), java.util.Locale("th", "TH"),
@@ -203,6 +208,11 @@ class MainActivity : Activity() {
         themeDim = 0.60f // fixed
         narr = prefs.getInt("narr", 0).coerceIn(0, 11)
         dubMode = prefs.getBoolean("dub_mode", false)
+        fuFadeOn = prefs.getBoolean("fu_fade", true)
+        fuFreeze = prefs.getFloat("fu_freeze", 2.5f)
+        fuZoomOn = prefs.getBoolean("fu_zoom", true)
+        fuSlowOn = prefs.getBoolean("fu_slow", true)
+        fuFlipUpright = prefs.getBoolean("fu_flip_upright", true)
         cfgVal = prefs.getFloat("cfg", 3.0f).coerceIn(3.0f, 7.0f)
         naraVoice = prefs.getString("nara_voice", "") ?: ""
         themeBitmap = loadThemeBitmap()
@@ -787,6 +797,14 @@ Format:
             setOnClickListener { sendVideoAndAsrToGemini() }
         })
         layout.addView(Button(this).apply {
+            text = t("Prompt အပိုင်း ကူးမယ် (စာသားပဲ၊ ဗီဒီယိုရှည်လည်းရ)", "Copy prompt part (text only, long video OK)")
+            setOnClickListener { copyChunkPrompt() }
+        }.also { chunkCopyBtn = it })
+        layout.addView(Button(this).apply {
+            text = t("အပိုင်း အဖြေ Paste လုပ်မယ်", "Paste part answer")
+            setOnClickListener { pasteChunkAnswer() }
+        }.also { chunkPasteBtn = it })
+        layout.addView(Button(this).apply {
             text = t("Clipboard ကနေ JSON ထည့်မယ်", "Paste JSON from clipboard")
             setOnClickListener { pasteJsonFromClipboard() }
         })
@@ -819,10 +837,39 @@ Format:
         })
         sectionViews[12] = label("━━ Fairuse ━━")
         layout.addView(sectionViews[12])
+        layout.addView(label(t("ပုံရပ်ချိန် (စက္ကန့်)", "Freeze time (seconds)")))
+        val fuFreezeOpts = listOf(1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 4.5f, 5.0f)
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                fuFreezeOpts.map { String.format(java.util.Locale.US, "%.1f", it) + t(" စက္ကန့်", " s") })
+            setSelection(fuFreezeOpts.indexOfFirst { it == fuFreeze }.coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    fuFreeze = fuFreezeOpts[pos]
+                    prefs.edit().putFloat("fu_freeze", fuFreeze).apply()
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
         layout.addView(CheckBox(this).apply {
             text = t("Fade out သုံးမယ် (ပြကွက်အဆုံးမှာ)", "Use fade out (at the end of each scene)")
             isChecked = fuFadeOn
-            setOnCheckedChangeListener { _, c -> fuFadeOn = c }
+            setOnCheckedChangeListener { _, c -> fuFadeOn = c; prefs.edit().putBoolean("fu_fade", c).apply() }
+        })
+        layout.addView(CheckBox(this).apply {
+            text = t("Zoom in သုံးမယ် (ပုံရပ်ချိန်မှာ ဖြည်းဖြည်းချဲ့)", "Use zoom in (slow zoom on freeze)")
+            isChecked = fuZoomOn
+            setOnCheckedChangeListener { _, c -> fuZoomOn = c; prefs.edit().putBoolean("fu_zoom", c).apply() }
+        })
+        layout.addView(CheckBox(this).apply {
+            text = t("Slow motion သုံးမယ်", "Use slow motion")
+            isChecked = fuSlowOn
+            setOnCheckedChangeListener { _, c -> fuSlowOn = c; prefs.edit().putBoolean("fu_slow", c).apply() }
+        })
+        layout.addView(CheckBox(this).apply {
+            text = t("Flip — Fairuse မှာ အတည့်ပဲပြမယ်", "Flip - always upright in Fairuse")
+            isChecked = fuFlipUpright
+            setOnCheckedChangeListener { _, c -> fuFlipUpright = c; prefs.edit().putBoolean("fu_flip_upright", c).apply() }
         })
         layout.addView(Button(this).apply {
             text = t("Fairuse နဲ့ ထုတ်မယ်", "Export with Fairuse")
@@ -839,6 +886,7 @@ Format:
             glassBtn(this, 0xFF00897B.toInt())
             setOnClickListener { openThumbPage(true) }
         })
+        refreshChunkBtns()
         createPreview()
         buildSubtitleUi(layout)
         frameSections(layout)
@@ -1405,6 +1453,7 @@ Format:
                 )
             }
             File(filesDir, "asr_lines.json").writeText(arr.toString(2))
+            runOnUiThread { resetChunks() }
             val full = lines.joinToString("\n") {
                 "[${AsrEngine.fmtTime(it.start)}-${AsrEngine.fmtTime(it.end)}] ${it.text}"
             }
@@ -1431,7 +1480,7 @@ Format:
         shareVideoToGemini(prompt)
     }
 
-    private fun buildAsrPrompt(withVideo: Boolean): String? {
+    private fun buildAsrPrompt(withVideo: Boolean, chunkFrom: Int = -1, chunkTo: Int = -1): String? {
         val f = File(filesDir, "asr_lines.json")
         if (!f.exists()) {
             status.text = t(
@@ -1450,8 +1499,17 @@ Format:
             status.text = t("Whisper စာသား မရှိပါ ❌", "No Whisper lines ❌")
             return null
         }
+        val from = if (chunkFrom >= 0) chunkFrom.coerceIn(0, arr.length()) else 0
+        val to = if (chunkTo > from) chunkTo.coerceAtMost(arr.length()) else arr.length()
+        val lineCount = to - from
+        val lastEnd = arr.getJSONObject(to - 1).getDouble("end")
+        val chunkNote = if (chunkFrom >= 0)
+            "This is part ${from / 5 + 1} of ${(arr.length() + 4) / 5} of one longer video. " +
+            "Write ONLY for the speech lines below (times are the real times in the full video); " +
+            "keep the story flowing naturally from the previous part, with consistent names.\n\n"
+        else ""
         val linesText = StringBuilder()
-        for (i in 0 until arr.length()) {
+        for (i in from until to) {
             val o = arr.getJSONObject(i)
             linesText.append("[")
                 .append(String.format(java.util.Locale.US, "%.1f", o.getDouble("start")))
@@ -1478,7 +1536,7 @@ Format:
             } else {
                 "Write natural spoken $outLang dialogue in each character's own tone, never word-for-word translation. No sound-word fillers. "
             }
-            return "You are a dubbing script writer. Watch the attached video carefully. Below are speech lines transcribed from this same video by Whisper, each with its REAL start and end time in seconds. The lines may contain transcription errors; trust the video when they disagree.\n\n" +
+            return "You are a dubbing script writer. " + (if (withVideo) "Watch the attached video carefully. " else "") + "Below are speech lines transcribed from this video by Whisper, each with its REAL start and end time in seconds." + (if (withVideo) " The lines may contain transcription errors; trust the video when they disagree." else " Some words may be transcribed wrong; use the story context to understand them.") + "\n\n" + chunkNote +
                 "Write a $outLang DUB script: every segment is spoken AS the character on screen, in the first person, in their own tone and emotion. This is NOT recap narration: never describe characters from outside (never write things like 'he tells her' or 'in this scene she'), never summarise. Translate what each character actually says, the way a native speaker would say it. $spokenDub\n\n" +
                 "Rules:\n" +
                 "- MOST IMPORTANT: keep the timing of every line EXACTLY as given. Never move dialogue earlier or later, never change the order.\n" +
@@ -1486,8 +1544,8 @@ Format:
                 String.format(java.util.Locale.US, "%.1f", arr.getJSONObject(arr.length() - 1).getDouble("end")) +
                 " seconds. Cover ALL of them from first to last; never stop early. Check your last segment end equals that final end time.\n" +
                 "- SENTENCE BY SENTENCE, like real dubbing: translate EVERY sentence the characters speak, in order, one segment per sentence. NEVER merge sentences, NEVER summarise, NEVER drop a sentence. If the original says three sentences, the dub must say three sentences. If one speech line contains several sentences, split that line's time window into consecutive segments, one per sentence, dividing the time in proportion to each sentence's length. If two different characters speak inside one line, split per character as well.\n" +
-                "- COUNT CHECK before answering: count the sentences in the speech lines and count your segments. Your segment count must be at least the number of speech lines (${arr.length()}) and close to the number of original sentences. If it is much smaller, you have summarised: rewrite sentence by sentence.\n" +
-                "- MULTI VOICE: every segment must say who speaks. Give each distinct character a stable speaker number (1, 2, 3 and so on) used consistently through the whole video, and a type chosen from exactly: man, woman, old_man, old_woman, boy, girl. Judge the type from the video (face, age, voice). The same person always keeps the same speaker number and type.\n" +
+                "- COUNT CHECK before answering: count the sentences in the speech lines and count your segments. Your segment count must be at least the number of speech lines ($lineCount) and close to the number of original sentences. If it is much smaller, you have summarised: rewrite sentence by sentence.\n" +
+                "- MULTI VOICE: every segment must say who speaks. Give each distinct character a stable speaker number (1, 2, 3 and so on) used consistently through the whole video, and a type chosen from exactly: man, woman, old_man, old_woman, boy, girl. Judge the type from the dialogue and names. The same person always keeps the same speaker number and type, also across parts of this video (reuse the numbers from earlier parts for the same characters).\n" +
                 "- If there is a silent gap between lines, leave the gap empty.\n" +
                 "- $lenDub\n" +
                 "- The text of every segment must be in $outLang only.\n" +
@@ -1518,13 +1576,13 @@ Format:
         } else {
             "You are a video recap narrator. Below are speech lines transcribed from a video by Whisper, each with its REAL start and end time in seconds.\n\n"
         }
-        val prompt = intro +
+        val prompt = intro + chunkNote +
             "Rewrite them as a $outLang recap narration. $style" +
             "Do not translate word for word; retell what is happening. Keep names of people and places consistent, and write personal names by their sound (transliteration), never translate the meaning of a name or title word by word (for example a name like 王妈 must stay a name, not become an aunt or a mother; titles such as 三太子 should become a natural Burmese form a listener understands, such as နဂါးမင်းသားလေး, not a hard transliteration). Translate food and object names correctly and naturally (for example 豆腐 is tofu). Some transcribed words may be wrong; use the story context to fix obvious errors, but do not invent events that are not in the lines.\n\n" +
             "Rules:\n" +
             "- MOST IMPORTANT: keep the timing of every line EXACTLY as given. Never move narration earlier or later than its line, never merge lines, never change the order.\n" +
-            "- There are ${arr.length()} speech lines and the last one ends at " +
-            String.format(java.util.Locale.US, "%.1f", arr.getJSONObject(arr.length() - 1).getDouble("end")) +
+            "- There are $lineCount speech lines and the last one ends at " +
+            String.format(java.util.Locale.US, "%.1f", lastEnd) +
             " seconds. You MUST output segments covering ALL of them, from the first line to the very last line. Never stop early, never summarise the rest away. Before answering, check your last segment end equals that final end time.\n" +
             "- Output one segment per line with the same start and end. If a line is longer than about 8 seconds, you may split it into 2 or 3 consecutive segments inside that line's own time window only, dividing its text in order.\n" +
             "- Every segment must be a complete clause that makes sense on its own when read aloud. Never end a segment with a dangling connector such as \"…အခါ\", \"…ပေမဲ့\" or \"…မှာ\" waiting for the next segment to finish the sentence; put connectors inside the segment instead.\n" +
@@ -1535,6 +1593,103 @@ Format:
             "Format:\n[{\"start\": 0.0, \"end\": 9.0, \"text\": \"$sample\"}]\n\n" +
             "Speech lines:\n" + linesText.toString()
         return prompt
+    }
+
+
+    // ---------- Chunked text prompt (BurmaCatAi style, ~5 lines per part) ----------
+    private fun asrLineCount(): Int = try {
+        org.json.JSONArray(File(filesDir, "asr_lines.json").readText()).length()
+    } catch (e: Exception) { 0 }
+
+    private fun chunkTotal(): Int = (asrLineCount() + 4) / 5
+
+    private fun refreshChunkBtns() {
+        val total = chunkTotal()
+        chunkCopyBtn?.text = if (total > 0)
+            t("Prompt အပိုင်း ${minOf(chunkIndex + 1, total)}/$total ကူးမယ် (စာသားပဲ၊ ဗီဒီယိုရှည်လည်းရ)",
+              "Copy prompt part ${minOf(chunkIndex + 1, total)}/$total (text only, long video OK)")
+        else t("Prompt အပိုင်း ကူးမယ် (စာသားပဲ၊ ဗီဒီယိုရှည်လည်းရ)", "Copy prompt part (text only, long video OK)")
+        chunkPasteBtn?.text = if (total > 0)
+            t("အပိုင်း ${minOf(chunkIndex + 1, total)}/$total အဖြေ Paste လုပ်မယ်", "Paste part ${minOf(chunkIndex + 1, total)}/$total answer")
+        else t("အပိုင်း အဖြေ Paste လုပ်မယ်", "Paste part answer")
+    }
+
+    private fun resetChunks() {
+        chunkIndex = 0
+        chunkSegs = org.json.JSONArray()
+        refreshChunkBtns()
+    }
+
+    private fun copyChunkPrompt() {
+        val total = chunkTotal()
+        if (total == 0) {
+            status.text = t("Whisper စာသား မရှိသေးပါ ❌ အရင် Whisper ခလုတ် နှိပ်ပါနော်",
+                "No Whisper lines yet ❌ Tap the Whisper button first")
+            return
+        }
+        if (chunkIndex >= total) resetChunks()
+        val from = chunkIndex * 5
+        val prompt = buildAsrPrompt(withVideo = false, chunkFrom = from, chunkTo = from + 5) ?: return
+        clipboardSet(prompt)
+        refreshChunkBtns()
+        status.text = t(
+            "Prompt အပိုင်း ${chunkIndex + 1}/$total ကူးပြီးပါပြီ ✅ Gemini/ChatGPT မှာ Paste လုပ်ပြီး ပို့ပါ။ အဖြေ JSON ကို copy လုပ်ပြီး ပြန်လာကာ \"အပိုင်း အဖြေ Paste လုပ်မယ်\" နှိပ်ပါ",
+            "Prompt part ${chunkIndex + 1}/$total copied ✅ Paste it in Gemini/ChatGPT and send. Copy the JSON answer, come back and tap Paste part answer"
+        )
+    }
+
+    private fun pasteChunkAnswer() {
+        val total = chunkTotal()
+        if (total == 0) {
+            status.text = t("Whisper စာသား မရှိသေးပါ ❌ အရင် Whisper ခလုတ် နှိပ်ပါနော်",
+                "No Whisper lines yet ❌ Tap the Whisper button first")
+            return
+        }
+        if (chunkIndex >= total) {
+            status.text = t("အပိုင်းအားလုံး ပြီးပါပြီ ✅ အသံထုတ်တဲ့ ခလုတ်ကို နှိပ်ပါ",
+                "All parts done ✅ Tap the generate voice button")
+            return
+        }
+        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = cm.primaryClip
+        val txt = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this).toString() else ""
+        val a = txt.indexOf('[')
+        val b = txt.lastIndexOf(']')
+        if (a < 0 || b <= a) {
+            status.text = t("Clipboard ထဲမှာ JSON မတွေ့ပါ ❌ အဖြေကို အရင် copy လုပ်ပါနော်",
+                "No JSON on the clipboard ❌ Copy the answer first")
+            return
+        }
+        val part = try { org.json.JSONArray(txt.substring(a, b + 1)) } catch (e: Exception) { null }
+        if (part == null || part.length() == 0) {
+            status.text = t("JSON မမှန်ပါ ❌ အဖြေကို သေချာ copy လုပ်ပြီး ပြန်စမ်းပါနော်",
+                "Invalid JSON ❌ Copy the answer carefully and try again")
+            return
+        }
+        for (i in 0 until part.length()) {
+            val o = part.optJSONObject(i)
+            if (o == null || !o.has("start") || !o.has("end") || !o.has("text")) {
+                status.text = t("JSON ပုံစံ မမှန်ပါ ❌ start/end/text ပါရပါမယ်",
+                    "JSON format is wrong ❌ Each segment needs start/end/text")
+                return
+            }
+            chunkSegs.put(o)
+        }
+        chunkIndex++
+        input.setText(chunkSegs.toString(2))
+        parseJson()
+        refreshChunkBtns()
+        if (chunkIndex >= total) {
+            guidePopup(t(
+                "အပိုင်း $total ခုလုံး ပြီးပါပြီ ✅ JSON ပေါင်းပြီးပါပြီ — အသံထုတ်တဲ့ ခလုတ်ကို နှိပ်ပါ",
+                "All $total parts done ✅ JSON merged - tap the generate voice button"
+            ))
+        } else {
+            status.text = t(
+                "အပိုင်း $chunkIndex/$total ရပါပြီ ✅ နောက်တစ်ဆင့် \"Prompt အပိုင်း ${chunkIndex + 1}/$total ကူးမယ်\" နှိပ်ပါ",
+                "Part $chunkIndex/$total received ✅ Next: tap Copy prompt part ${chunkIndex + 1}/$total"
+            )
+        }
     }
 
     private fun sendAsrToGemini() {
@@ -2069,6 +2224,7 @@ Format:
             js.put(o)
         }
         File(filesDir, "recap_spans.json").writeText(js.toString())
+        prefs.edit().putString("voice_owner", videoUri?.toString() ?: "").apply()
     }
 
     private fun speakLabel() = if (narr == 0 && naraVoice.isNotEmpty()) {
@@ -4122,7 +4278,8 @@ Format:
         // narration player (optional), prepared + seeked before video starts
         narrationPlayer = null
         val af = audioFile()
-        if (af.exists() && af.length() > 0) {
+        val voiceIsCurrent = prefs.getString("voice_owner", "") == uri.toString()
+        if (voiceIsCurrent && af.exists() && af.length() > 0) {
             try {
                 val np = MediaPlayer()
                 np.setDataSource(af.absolutePath)
@@ -4144,11 +4301,12 @@ Format:
                 vv.layoutParams = lp
             }
         }
-        preview.visibility = View.GONE
         vv.visibility = View.VISIBLE
+        vv.requestFocus()
         vv.setOnPreparedListener { mp ->
             if (gen != playGen || !playing) return@setOnPreparedListener
-            if (narrationPlayer != null) mp.setVolume(0f, 0f)
+            preview.visibility = View.GONE
+            if (narrationPlayer != null) mp.setVolume(0f, 0f) else mp.setVolume(1f, 1f)
             vv.seekTo(startMs.toInt())
             vv.start()
             try { narrationPlayer?.start() } catch (e: Throwable) { }
@@ -4940,6 +5098,10 @@ Format:
     }
 
     private var fuFadeOn = true
+    private var fuFreeze = 2.5f
+    private var fuZoomOn = true
+    private var fuSlowOn = true
+    private var fuFlipUpright = true
 
     // Fairuse: Scene1 ရုပ်အရှင်→ပုံသေ zoom၊ Scene2 slow motion→ပုံသေ၊ Scene3 Flip ရုပ်အရှင်→ပုံသေ zoom (scene တိုင်း fade)
     // အဆင့် ၁: ပြကွက်တွေကို ဆက်ပေါင်း၊ အဆင့် ၂: logo/စာတန်း/fade ကို zoom မလိုက်အောင် နောက်မှ အပေါ်ကတင်
@@ -5008,7 +5170,8 @@ Format:
                     srcStarts,
                     srcEnds,
                     wavSec,
-                    durMs / 1000.0
+                    durMs / 1000.0,
+                    fuFreeze.toDouble(), fuZoomOn, fuSlowOn
                 )
                 if (pieces.isEmpty()) throw IllegalStateException(t("ပြကွက် မရှိပါ", "No scenes"))
                 val r = MediaMetadataRetriever()
@@ -5213,13 +5376,14 @@ Format:
             val items = ArrayList<EditedMediaItem>()
             val ends = ArrayList<Long>()
             var acc = 0L
-            val edInv = ed.copy().also { it.flip = !it.flip }
+            val edBase = if (fuFlipUpright) ed.copy().also { it.flip = false } else ed
+            val edInv = if (fuFlipUpright) edBase else ed.copy().also { it.flip = !it.flip }
             for ((pi, p) in pieces.withIndex()) {
                 val ms = Math.round(p.outDur * 1000)
                 val e = when {
-                    p.kind == 1 -> (if (p.inv) edInv else ed).copy().also { it.srcRotation = 0 }
+                    p.kind == 1 -> (if (p.inv) edInv else edBase).copy().also { it.srcRotation = 0 }
                     p.inv -> edInv
-                    else -> ed
+                    else -> edBase
                 }
                 val vfx = ArrayList<androidx.media3.common.Effect>()
                 if (e.needsVideoEffect()) vfx.add(EditEffect(e))
@@ -5337,6 +5501,7 @@ Format:
             return
         }
         stopPlay()
+        resetChunks()
         videoUri = null
         vidW = 0
         vidH = 0
@@ -5529,6 +5694,16 @@ Format:
         }
         if (requestCode == pickCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
+            stopPlay()
+            if (prefs.getString("video_owner", "") != uri.toString()) {
+                // ဗီဒီယိုအသစ်ဆိုရင် အရင်ဗီဒီယိုရဲ့ အသံ/စာတန်း အဟောင်းတွေ ရှင်းပစ်
+                audioFile().delete()
+                File(filesDir, "asr_lines.json").delete()
+                File(filesDir, "recap_spans.json").delete()
+                prefs.edit().remove("voice_owner").apply()
+                resetChunks()
+            }
+            prefs.edit().putString("video_owner", uri.toString()).apply()
             videoUri = uri
             var name = "unknown"
             var size = 0L

@@ -48,8 +48,11 @@ object FairusePlan {
     fun build(
         outStarts: List<Double>, outEnds: List<Double>,
         srcStarts: List<Double>, srcEnds: List<Double>,
-        totalOut: Double, videoDur: Double
+        totalOut: Double, videoDur: Double,
+        freezeSec: Double = 2.5, zoomOn: Boolean = true, slowOn: Boolean = true
     ): List<FuPiece> {
+        val freeze = freezeSec.coerceIn(0.5, 5.0)
+        val zoom = if (zoomOn) ZOOM else 1f
         val pieces = ArrayList<FuPiece>()
         val n = outStarts.size
         for (i in 0 until n) {
@@ -90,21 +93,21 @@ object FairusePlan {
                 pieces.add(FuPiece(0, aS, aDur, d, 0.0, false, 1f, false, rate.toFloat()))
                 rem -= d
                 if (rem > 0.02) {
-                    val f = take(FREEZE_1)
-                    pieces.add(FuPiece(1, 0.0, 0.0, f, maxOf(aS, aE - 0.05), false, ZOOM, false))
+                    val f = take(freeze)
+                    pieces.add(FuPiece(1, 0.0, 0.0, f, maxOf(aS, aE - 0.05), false, zoom, false))
                     rem -= f
                 }
                 endScene()
                 if (rem <= 0.02) break
                 // ---- Scene 2 (slow motion) ----
                 val s = take(SLOW_OUT)
-                val sd = minOf(s * rate / 2.0, videoDur)
+                val sd = minOf(if (slowOn) s * rate / 2.0 else s * rate, videoDur)
                 val bS = place(anchor(), sd)
                 val bE = bS + sd
-                pieces.add(FuPiece(2, bS, sd, s, 0.0, false, 1f, false, rate.toFloat()))
+                pieces.add(FuPiece(if (slowOn) 2 else 0, bS, sd, s, 0.0, false, 1f, false, rate.toFloat()))
                 rem -= s
                 if (rem > 0.02) {
-                    val f = take(FREEZE_2)
+                    val f = take(freeze)
                     pieces.add(FuPiece(1, 0.0, 0.0, f, maxOf(bS, bE - 0.05), false, 1f, false))
                     rem -= f
                 }
@@ -118,7 +121,7 @@ object FairusePlan {
                 pieces.add(FuPiece(0, cS, cDur, c, 0.0, true, 1f, false, rate.toFloat()))
                 rem -= c
                 if (rem > 0.02) {
-                    val f = take(FREEZE_3)
+                    val f = take(freeze)
                     pieces.add(FuPiece(1, 0.0, 0.0, f, maxOf(cS, cE - 0.05), true, ZOOM, false))
                     rem -= f
                 }
