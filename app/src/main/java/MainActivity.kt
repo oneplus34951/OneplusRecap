@@ -187,7 +187,7 @@ class MainActivity : Activity() {
     private var prevPage = PAGE_MAIN
     private val pageScrolls = LinkedHashMap<Int, ScrollView>()
     private val pageBtns = ArrayList<Triple<Button, Int, Int>>() // button, page, base tint
-    // Subtitle page sub-panels: 0 = subtitle/font, 1 = captions စာတန်း ၁/၂/၃ (swipe)
+    // Marquee (စာတန်းပြေး) page sub-panels: 0 = marquee, 1 = captions စာတန်း ၁/၂/၃ (swipe)
     private var capHeader: View? = null
     private var subPanel = 0
     private var subPanelA: View? = null
@@ -955,7 +955,7 @@ Format:
                 if (page == PAGE_MAIN) setPadding(32, 24, 32, 32)
                 else setPadding(16, 8, 16, 12)
             }
-            val sv = if (page == 0) SwipeScrollView(this).apply {
+            val sv = if (page == 14) SwipeScrollView(this).apply {
                 onSwipe = { dir -> showSubPanel(subPanel + dir) }
             } else ScrollView(this)
             sv.addView(pl)
@@ -967,20 +967,20 @@ Format:
         for (i in 0 until layout.childCount) boxes.add(layout.getChildAt(i))
         layout.removeAllViews()
         for (box in boxes) {
-            val header = (box as? LinearLayout)?.getChildAt(0)
+            val header = findHeaderView(box)
             val headerText = (header as? TextView)?.text?.toString() ?: ""
             var page = PAGE_MAIN
             for (i in sectionViews.indices) {
                 if (header != null && header === sectionViews[i]) { page = i; break }
             }
             if (page == 5) page = 0 // subtitle + font share one box/page
-            if (header === capHeader) page = 0 // captions live in subtitle page (swipe)
+            if (header === capHeader) page = 14 // captions live in marquee page (swipe)
             if (header === naraDownloadHeader) page = 11
             if (header === generateHeader) page = PAGE_MAIN
             if (headerText.startsWith("━━ Thumbnail")) page = PAGE_MAIN
             pageLayoutFor(page).addView(box)
         }
-        pageLayouts[0]?.let { setupSubPanels(it) }
+        pageLayouts[14]?.let { setupSubPanels(it) }
         for ((_, sv) in pageScrolls) {
             root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
@@ -3120,33 +3120,56 @@ Format:
         paintTargets()
     }
 
-    // Subtitle page holds two swipeable panels: subtitle/font and
+    private fun containsView(root: View, target: View?): Boolean {
+        if (target == null) return false
+        if (root === target) return true
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                if (containsView(root.getChildAt(i), target)) return true
+            }
+        }
+        return false
+    }
+
+    // Find a known section header anywhere inside a framed box.
+    private fun findHeaderView(box: View): View? {
+        for (sv in sectionViews) if (containsView(box, sv)) return sv
+        if (containsView(box, capHeader)) return capHeader
+        // Other ━━ headers (Nara download, generate, Thumbnail) are local
+        // views; they are the box's first child, handled by fallback below.
+        return (box as? LinearLayout)?.let {
+            if (it.childCount > 0) it.getChildAt(0) else null
+        }
+    }
+
+    // Marquee (စာတန်းပြေး) page holds two swipeable panels: marquee and
     // captions စာတန်း ၁/၂/၃. Tabs on top are tappable too.
     private fun setupSubPanels(pageLayout: LinearLayout) {
         subPanelA = null
         subPanelB = null
         subTabBtns.clear()
         for (i in 0 until pageLayout.childCount) {
-            val box = pageLayout.getChildAt(i) as? LinearLayout ?: continue
-            if (box.childCount == 0) continue
-            when (box.getChildAt(0)) {
-                sectionViews[0] -> subPanelA = box
-                capHeader -> subPanelB = box
+            val box = pageLayout.getChildAt(i)
+            // Header may not be child 0 (wrapper/framing changes), so search
+            // the whole box subtree by identity.
+            when {
+                containsView(box, capHeader) -> subPanelB = box
+                containsView(box, sectionViews[14]) -> subPanelA = box
             }
         }
         if (subPanelA == null || subPanelB == null) return
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(
-            t("◀ စာတန်း", "◀ Subtitle") to 0,
+            t("◀ စာတန်းပြေး", "◀ Scrolling text") to 0,
             t("စာတန်း ၁/၂/၃ ▶", "Captions 1/2/3 ▶") to 1
         ).forEach { (name, idx) ->
             val b = Button(this).apply {
                 text = name
-                textSize = 12.5f
+                textSize = 14f
                 minWidth = 0
                 minimumWidth = 0
-                minHeight = dp(36)
-                minimumHeight = dp(36)
+                minHeight = dp(44)
+                minimumHeight = dp(44)
                 setPadding(dp(4), dp(4), dp(4), dp(4))
                 glassBtn(this, 0xFF37474F.toInt(), false)
                 setOnClickListener { showSubPanel(idx) }
@@ -3154,6 +3177,17 @@ Format:
             tabs.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             subTabBtns.add(b)
         }
+        val hint = label(t("◀ ဘေးကို slide ဆွဲပါ ▶", "◀ Slide sideways ▶")).apply {
+            gravity = Gravity.CENTER
+            textSize = 13f
+        }
+        pageLayout.addView(
+            hint, 0,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
         pageLayout.addView(
             tabs, 0,
             LinearLayout.LayoutParams(
@@ -3173,7 +3207,7 @@ Format:
         }
     }
 
-    // ScrollView for the subtitle page: clear horizontal swipe switches
+    // ScrollView for the marquee page: clear horizontal swipe switches
     // panel. Touches starting on a SeekBar / swatch row / spinner / input /
     // button are never intercepted, so those controls keep working.
     private inner class SwipeScrollView(ctx: Context) : ScrollView(ctx) {
@@ -3189,12 +3223,12 @@ Format:
                     downX = ev.x
                     downY = ev.y
                     swiping = false
-                    allowSwipe = !startsOnInteractive(ev.rawX, ev.rawY)
+                    allowSwipe = !startsOnTextOrSwatches(ev.rawX, ev.rawY)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.x - downX
                     val dy = ev.y - downY
-                    if (allowSwipe && Math.abs(dx) > dp(24) && Math.abs(dx) > Math.abs(dy) * 1.8f) {
+                    if (allowSwipe && Math.abs(dx) > dp(16) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                         swiping = true
                         return true
                     }
@@ -3208,8 +3242,8 @@ Format:
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_UP -> {
                         val dx = ev.x - downX
-                        if (dx < -dp(48)) onSwipe?.invoke(1) // swipe left -> captions
-                        else if (dx > dp(48)) onSwipe?.invoke(-1) // swipe right -> subtitle
+                        if (dx < -dp(40)) onSwipe?.invoke(1) // swipe left -> captions
+                        else if (dx > dp(40)) onSwipe?.invoke(-1) // swipe right -> subtitle
                         swiping = false
                     }
                     MotionEvent.ACTION_CANCEL -> swiping = false
@@ -3219,7 +3253,7 @@ Format:
             return super.onTouchEvent(ev)
         }
 
-        private fun startsOnInteractive(rawX: Float, rawY: Float): Boolean {
+        private fun startsOnTextOrSwatches(rawX: Float, rawY: Float): Boolean {
             fun hit(v: View): Boolean {
                 if (v.visibility != View.VISIBLE) return false
                 val loc = IntArray(2)
@@ -3227,8 +3261,13 @@ Format:
                 if (rawX < loc[0] || rawX > loc[0] + v.width ||
                     rawY < loc[1] || rawY > loc[1] + v.height
                 ) return false
-                if (v is SeekBar || v is HorizontalScrollView || v is Spinner ||
-                    v is EditText || v is Button || v is CheckBox
+                // Protected: SeekBar dragging, Spinner, text inputs and
+                // horizontal swatch rows keep their touches. Everywhere
+                // else (labels, headers, buttons, checkboxes, box
+                // background) a clear horizontal slide switches panel;
+                // intercepting cancels a button/checkbox touch cleanly.
+                if (v is SeekBar || v is Spinner ||
+                    v is HorizontalScrollView || v is EditText
                 ) return true
                 if (v is ViewGroup) {
                     for (i in 0 until v.childCount) if (hit(v.getChildAt(i))) return true
@@ -3241,7 +3280,7 @@ Format:
 
     // Show one setting page; preview + play bar + status stay visible above it.
     private fun showPage(page: Int) {
-        val p = if (page == 5 || page == 16) 0 else page // font/captions share subtitle page
+        val p = when (page) { 5 -> 0; 16 -> 14; else -> page } // font shares subtitle page; old captions page -> marquee page
         if (p == PAGE_THUMB) {
             openThumbPage(true)
             return
@@ -3252,7 +3291,7 @@ Format:
     }
 
     private fun applyPageVisibility() {
-        if (currentPage == 16) currentPage = 0 // captions page merged into subtitle page
+        if (currentPage == 16) currentPage = 14 // captions merged into marquee page
         for ((page, sv) in pageScrolls) {
             sv.visibility = if (!thumbPageOpen && page == currentPage) View.VISIBLE else View.GONE
         }
@@ -3594,7 +3633,7 @@ Format:
             style.sizeFrac = 0.02f + it * 0.0008f
         }
 
-        // ---------- extra timed captions စာတန်း ၁/၂/၃ (subtitle page, swipe panel) ----------
+        // ---------- extra timed captions စာတန်း ၁/၂/၃ (marquee page, swipe panel) ----------
         capHeader = section(layout, t("စာတန်း ၁ / ၂ / ၃", "Captions 1 / 2 / 3"))
         val capNums = listOf("၁", "၂", "၃")
         for (i in 0 until 3) {
