@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.content.ContentValues
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -65,6 +66,7 @@ import android.provider.OpenableColumns
 import android.media.MediaPlayer
 import android.net.Uri
 import android.view.Gravity
+import android.view.MotionEvent
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -172,7 +174,7 @@ class MainActivity : Activity() {
         "about 3 to 4 Vietnamese syllable-words per second"
     )
     private fun langIdx() = (narr - 1).coerceIn(0, enLocales.size - 1)
-    private val sectionViews = arrayOfNulls<View>(17)
+    private val sectionViews = arrayOfNulls<View>(16)
     // ---- page navigation: one page per setting, preview always on top ----
     private val PAGE_MAIN = -1
     private val PAGE_THUMB = 100
@@ -180,6 +182,12 @@ class MainActivity : Activity() {
     private var prevPage = PAGE_MAIN
     private val pageScrolls = LinkedHashMap<Int, ScrollView>()
     private val pageBtns = ArrayList<Triple<Button, Int, Int>>() // button, page, base tint
+    // Subtitle page sub-panels: 0 = subtitle/font, 1 = captions စာတန်း ၁/၂/၃ (swipe)
+    private var capHeader: View? = null
+    private var subPanel = 0
+    private var subPanelA: View? = null
+    private var subPanelB: View? = null
+    private val subTabBtns = ArrayList<Button>()
     private fun t(my: String, en: String): String = if (isEn) en else my
     private lateinit var seekBar: SeekBar
     private lateinit var playBtn: Button
@@ -899,7 +907,9 @@ Format:
                 if (page == PAGE_MAIN) setPadding(32, 24, 32, 32)
                 else setPadding(16, 8, 16, 12)
             }
-            val sv = ScrollView(this)
+            val sv = if (page == 0) SwipeScrollView(this).apply {
+                onSwipe = { dir -> showSubPanel(subPanel + dir) }
+            } else ScrollView(this)
             sv.addView(pl)
             pageLayouts[page] = pl
             pageScrolls[page] = sv
@@ -916,11 +926,13 @@ Format:
                 if (header != null && header === sectionViews[i]) { page = i; break }
             }
             if (page == 5) page = 0 // subtitle + font share one box/page
+            if (header === capHeader) page = 0 // captions live in subtitle page (swipe)
             if (header === naraDownloadHeader) page = 11
             if (header === generateHeader) page = PAGE_MAIN
             if (headerText.startsWith("━━ Thumbnail")) page = PAGE_MAIN
             pageLayoutFor(page).addView(box)
         }
+        pageLayouts[0]?.let { setupSubPanels(it) }
         for ((_, sv) in pageScrolls) {
             root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
@@ -959,6 +971,7 @@ Format:
         }
         compactPage(thumbScroll)
         applyPageVisibility()
+        showSubPanel(subPanel) // repaint tabs after applyGlass/compact
 
         input.setText(prevInput)
         if (prevVideoInfo != null && videoUri != null) videoInfo.text = prevVideoInfo
@@ -2880,8 +2893,7 @@ Format:
                 smallBtn("Thumbnail", 0xFF00897B.toInt(), PAGE_THUMB) { openThumbPage(true) },
                 smallBtn("Filters", 0xFF039BE5.toInt(), 13) { showPage(13) },
                 smallBtn(t("စာတန်းပြေး", "Scrolling text"), 0xFF6A1B9A.toInt(), 14) { showPage(14) },
-                smallBtn("Title", 0xFFEF6C00.toInt(), 15) { showPage(15) },
-                smallBtn(t("စာတန်း ၁/၂/၃", "Captions 1/2/3"), 0xFF6A1B9A.toInt(), 16) { showPage(16) }
+                smallBtn("Title", 0xFFEF6C00.toInt(), 15) { showPage(15) }
             )
         )
         targetRow = LinearLayout(this).apply {
@@ -2894,9 +2906,128 @@ Format:
         paintTargets()
     }
 
+    // Subtitle page holds two swipeable panels: subtitle/font and
+    // captions စာတန်း ၁/၂/၃. Tabs on top are tappable too.
+    private fun setupSubPanels(pageLayout: LinearLayout) {
+        subPanelA = null
+        subPanelB = null
+        subTabBtns.clear()
+        for (i in 0 until pageLayout.childCount) {
+            val box = pageLayout.getChildAt(i) as? LinearLayout ?: continue
+            if (box.childCount == 0) continue
+            when (box.getChildAt(0)) {
+                sectionViews[0] -> subPanelA = box
+                capHeader -> subPanelB = box
+            }
+        }
+        if (subPanelA == null || subPanelB == null) return
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(
+            t("◀ စာတန်း", "◀ Subtitle") to 0,
+            t("စာတန်း ၁/၂/၃ ▶", "Captions 1/2/3 ▶") to 1
+        ).forEach { (name, idx) ->
+            val b = Button(this).apply {
+                text = name
+                textSize = 12.5f
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = dp(36)
+                minimumHeight = dp(36)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                glassBtn(this, 0xFF37474F.toInt(), false)
+                setOnClickListener { showSubPanel(idx) }
+            }
+            tabs.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            subTabBtns.add(b)
+        }
+        pageLayout.addView(
+            tabs, 0,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        showSubPanel(subPanel)
+    }
+
+    private fun showSubPanel(i: Int) {
+        subPanel = i.coerceIn(0, 1)
+        subPanelA?.visibility = if (subPanel == 0) View.VISIBLE else View.GONE
+        subPanelB?.visibility = if (subPanel == 1) View.VISIBLE else View.GONE
+        subTabBtns.forEachIndexed { idx, b ->
+            glassBtn(b, if (idx == subPanel) ORANGE else 0xFF37474F.toInt(), false)
+        }
+    }
+
+    // ScrollView for the subtitle page: clear horizontal swipe switches
+    // panel. Touches starting on a SeekBar / swatch row / spinner / input /
+    // button are never intercepted, so those controls keep working.
+    private inner class SwipeScrollView(ctx: Context) : ScrollView(ctx) {
+        var onSwipe: ((Int) -> Unit)? = null
+        private var downX = 0f
+        private var downY = 0f
+        private var swiping = false
+        private var allowSwipe = true
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    swiping = false
+                    allowSwipe = !startsOnInteractive(ev.rawX, ev.rawY)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.x - downX
+                    val dy = ev.y - downY
+                    if (allowSwipe && Math.abs(dx) > dp(24) && Math.abs(dx) > Math.abs(dy) * 1.8f) {
+                        swiping = true
+                        return true
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (swiping) {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_UP -> {
+                        val dx = ev.x - downX
+                        if (dx < -dp(48)) onSwipe?.invoke(1) // swipe left -> captions
+                        else if (dx > dp(48)) onSwipe?.invoke(-1) // swipe right -> subtitle
+                        swiping = false
+                    }
+                    MotionEvent.ACTION_CANCEL -> swiping = false
+                }
+                return true
+            }
+            return super.onTouchEvent(ev)
+        }
+
+        private fun startsOnInteractive(rawX: Float, rawY: Float): Boolean {
+            fun hit(v: View): Boolean {
+                if (v.visibility != View.VISIBLE) return false
+                val loc = IntArray(2)
+                v.getLocationOnScreen(loc)
+                if (rawX < loc[0] || rawX > loc[0] + v.width ||
+                    rawY < loc[1] || rawY > loc[1] + v.height
+                ) return false
+                if (v is SeekBar || v is HorizontalScrollView || v is Spinner ||
+                    v is EditText || v is Button || v is CheckBox
+                ) return true
+                if (v is ViewGroup) {
+                    for (i in 0 until v.childCount) if (hit(v.getChildAt(i))) return true
+                }
+                return false
+            }
+            return hit(this)
+        }
+    }
+
     // Show one setting page; preview + play bar + status stay visible above it.
     private fun showPage(page: Int) {
-        val p = if (page == 5) 0 else page // subtitle + font share a page
+        val p = if (page == 5 || page == 16) 0 else page // font/captions share subtitle page
         if (p == PAGE_THUMB) {
             openThumbPage(true)
             return
@@ -2907,6 +3038,7 @@ Format:
     }
 
     private fun applyPageVisibility() {
+        if (currentPage == 16) currentPage = 0 // captions page merged into subtitle page
         for ((page, sv) in pageScrolls) {
             sv.visibility = if (!thumbPageOpen && page == currentPage) View.VISIBLE else View.GONE
         }
@@ -2918,7 +3050,7 @@ Format:
         // without scrolling. Main page: normal preview, play + status shown.
         val onMain = !thumbPageOpen && currentPage == PAGE_MAIN
         if (!onMain && playing) stopPlay()
-        if (::preview.isInitialized) preview.maxHFrac = if (onMain) 0.28f else 0.12f
+        if (::preview.isInitialized) preview.maxHFrac = if (onMain) 0.28f else 0.21f
         if (::targetRow.isInitialized) {
             targetRow.visibility = View.VISIBLE
             compactTargetRow(onMain)
@@ -2937,7 +3069,7 @@ Format:
     private fun compactTargetRow(onMain: Boolean) {
         fun walk(v: View) {
             if (v is Button) {
-                val h = dp(if (onMain) 44 else 28)
+                val h = dp(if (onMain) 44 else 26)
                 v.minHeight = h
                 v.minimumHeight = h
                 v.setPadding(dp(2), dp(if (onMain) 6 else 2), dp(2), dp(if (onMain) 6 else 2))
@@ -3248,8 +3380,8 @@ Format:
             style.sizeFrac = 0.02f + it * 0.0008f
         }
 
-        // ---------- extra timed captions စာတန်း ၁/၂/၃ (own page, fits one screen) ----------
-        sectionViews[16] = section(layout, t("စာတန်း ၁ / ၂ / ၃", "Captions 1 / 2 / 3"))
+        // ---------- extra timed captions စာတန်း ၁/၂/၃ (subtitle page, swipe panel) ----------
+        capHeader = section(layout, t("စာတန်း ၁ / ၂ / ၃", "Captions 1 / 2 / 3"))
         val capNums = listOf("၁", "၂", "၃")
         for (i in 0 until 3) {
             layout.addView(EditText(this).apply {
