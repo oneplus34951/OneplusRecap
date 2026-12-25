@@ -173,7 +173,13 @@ class MainActivity : Activity() {
     )
     private fun langIdx() = (narr - 1).coerceIn(0, enLocales.size - 1)
     private val sectionViews = arrayOfNulls<View>(16)
-    private lateinit var scroll: ScrollView
+    // ---- page navigation: one page per setting, preview always on top ----
+    private val PAGE_MAIN = -1
+    private val PAGE_THUMB = 100
+    private var currentPage = PAGE_MAIN
+    private var prevPage = PAGE_MAIN
+    private val pageScrolls = LinkedHashMap<Int, ScrollView>()
+    private val pageBtns = ArrayList<Triple<Button, Int, Int>>() // button, page, base tint
     private fun t(my: String, en: String): String = if (isEn) en else my
     private lateinit var seekBar: SeekBar
     private lateinit var playBtn: Button
@@ -789,8 +795,12 @@ Format:
         sectionViews[9] = naraEngineLabel
         layout.addView(naraEngineLabel)
         layout.addView(naraSpinner)
+        val naraDownloadHeader = label(t("━━ Nara အသံ download / စမ်းနားထောင် ━━", "━━ Nara voice download / preview ━━"))
+        layout.addView(naraDownloadHeader)
         layout.addView(rowOf(naraVoiceBtns[0], naraVoiceBtns[1]))
         layout.addView(rowOf(naraVoiceBtns[2], naraVoiceBtns[3]))
+        val generateHeader = label(t("━━ အသံထုတ် / ဗီဒီယိုပေါင်း ━━", "━━ Generate voice / merge video ━━"))
+        layout.addView(generateHeader)
         layout.addView(speedLabel)
         layout.addView(seekRow(speedBar))
         layout.addView(speakBtn)
@@ -878,9 +888,41 @@ Format:
             if (lp.bottomMargin < dp(5)) lp.bottomMargin = dp(5)
             child.layoutParams = lp
         }
-        scroll = ScrollView(this)
-        scroll.addView(layout)
-        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        // Framed boxes -> one page per setting. Main page keeps the workflow:
+        // video choose, language, Gemini/JSON, generate/merge/save, thumbnail entry.
+        pageScrolls.clear()
+        val pageLayouts = HashMap<Int, LinearLayout>()
+        fun pageLayoutFor(page: Int): LinearLayout {
+            pageLayouts[page]?.let { return it }
+            val pl = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(32, 24, 32, 32)
+            }
+            val sv = ScrollView(this)
+            sv.addView(pl)
+            pageLayouts[page] = pl
+            pageScrolls[page] = sv
+            return pl
+        }
+        val boxes = ArrayList<View>()
+        for (i in 0 until layout.childCount) boxes.add(layout.getChildAt(i))
+        layout.removeAllViews()
+        for (box in boxes) {
+            val header = (box as? LinearLayout)?.getChildAt(0)
+            val headerText = (header as? TextView)?.text?.toString() ?: ""
+            var page = PAGE_MAIN
+            for (i in sectionViews.indices) {
+                if (header != null && header === sectionViews[i]) { page = i; break }
+            }
+            if (page == 5) page = 0 // subtitle + font share one box/page
+            if (header === naraDownloadHeader) page = 11
+            if (header === generateHeader) page = PAGE_MAIN
+            if (headerText.startsWith("━━ Thumbnail")) page = PAGE_MAIN
+            pageLayoutFor(page).addView(box)
+        }
+        for ((_, sv) in pageScrolls) {
+            root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
         // Thumbnail ကို သီးခြားစာမျက်နှာအဖြစ် ခွဲထား
         val thumbLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1446,6 +1488,7 @@ Format:
     // အဆင့်တိုင်းအတွက် pop-up လမ်းညွှန် (တစ်ဆင့်ပြီးမှ တစ်ဆင့်)
     private fun guidePopup(message: String) {
         runOnUiThread {
+            showPage(PAGE_MAIN)
             try {
                 android.app.AlertDialog.Builder(this)
                     .setTitle(t("နောက်အဆင့် 👉", "Next step"))
@@ -2777,7 +2820,8 @@ Format:
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
-        fun smallBtn(n: String, tint: Int, action: () -> Unit) = Button(this).apply {
+        pageBtns.clear()
+        fun smallBtn(n: String, tint: Int, page: Int? = null, action: () -> Unit) = Button(this).apply {
             text = n
             textSize = 11.5f
             minWidth = 0
@@ -2787,6 +2831,8 @@ Format:
             tag = "preview"
             setPadding(dp(2), dp(6), dp(2), dp(6))
             if (tint != -1) glassBtn(this, tint, false)
+            // target-row buttons (tint -1) are painted by paintTargets instead
+            if (page != null && tint != -1) pageBtns.add(Triple(this, page, tint))
             setOnClickListener { action() }
         }
         fun btnRow(btns: List<Button>) = LinearLayout(this).apply {
@@ -2801,31 +2847,32 @@ Format:
                 edit.target = i
                 paintTargets()
                 preview.invalidate()
-                scrollToSection(i)
+                showPage(i)
             }.also { targetBtns.add(it) }
         })
         val jumpRow = btnRow(
+            listOf(smallBtn(t("ပင်မ", "Main"), 0xFF37474F.toInt(), PAGE_MAIN) { showPage(PAGE_MAIN) }) +
             listOf(
                 t("ဖောင့်", "Font") to 5,
                 "Ratio" to 6,
                 "Border" to 7,
                 "Flip" to 8
-            ).map { (n, idx) -> smallBtn(n, 0xFF039BE5.toInt()) { scrollToSection(idx) } }
+            ).map { (n, idx) -> smallBtn(n, 0xFF039BE5.toInt(), idx) { showPage(idx) } }
         )
         val voiceRow = btnRow(
             listOf(
-                smallBtn(t("အသံများ", "Voices"), 0xFF00897B.toInt()) { scrollToSection(9) },
-                smallBtn("Voice clone engine download", 0xFF00897B.toInt()) { scrollToSection(10) },
-                smallBtn("Nara voices", 0xFF00897B.toInt()) { scrollToSection(11) }
+                smallBtn(t("အသံများ", "Voices"), 0xFF00897B.toInt(), 9) { showPage(9) },
+                smallBtn("Voice clone engine download", 0xFF00897B.toInt(), 10) { showPage(10) },
+                smallBtn("Nara voices", 0xFF00897B.toInt(), 11) { showPage(11) }
             )
         )
         val moreRow = btnRow(
             listOf(
-                smallBtn("Fairuse", 0xFF8E24AA.toInt()) { scrollToSection(12) },
-                smallBtn("Thumbnail", 0xFF00897B.toInt()) { openThumbPage(true) },
-                smallBtn("Filters", 0xFF039BE5.toInt()) { scrollToSection(13) },
-                smallBtn(t("စာတန်းပြေး", "Scrolling text"), 0xFF6A1B9A.toInt()) { scrollToSection(14) },
-                smallBtn("Title", 0xFFEF6C00.toInt()) { scrollToSection(15) }
+                smallBtn("Fairuse", 0xFF8E24AA.toInt(), 12) { showPage(12) },
+                smallBtn("Thumbnail", 0xFF00897B.toInt(), PAGE_THUMB) { openThumbPage(true) },
+                smallBtn("Filters", 0xFF039BE5.toInt(), 13) { showPage(13) },
+                smallBtn(t("စာတန်းပြေး", "Scrolling text"), 0xFF6A1B9A.toInt(), 14) { showPage(14) },
+                smallBtn("Title", 0xFFEF6C00.toInt(), 15) { showPage(15) }
             )
         )
         targetRow = LinearLayout(this).apply {
@@ -2838,16 +2885,37 @@ Format:
         paintTargets()
     }
 
-    private fun scrollToSection(i: Int) {
-        val v = sectionViews[i] ?: return
-        scroll.post {
-            var y = 0
-            var cur: View? = v
-            while (cur != null && cur !== scroll) {
-                y += cur.top
-                cur = cur.parent as? View
-            }
-            scroll.smoothScrollTo(0, maxOf(0, y - 8))
+    // Show one setting page; preview + play bar + status stay visible above it.
+    private fun showPage(page: Int) {
+        val p = if (page == 5) 0 else page // subtitle + font share a page
+        if (p == PAGE_THUMB) {
+            openThumbPage(true)
+            return
+        }
+        thumbPageOpen = false
+        currentPage = if (pageScrolls.containsKey(p)) p else PAGE_MAIN
+        applyPageVisibility()
+    }
+
+    private fun applyPageVisibility() {
+        for ((page, sv) in pageScrolls) {
+            sv.visibility = if (!thumbPageOpen && page == currentPage) View.VISIBLE else View.GONE
+        }
+        if (::thumbScroll.isInitialized) {
+            thumbScroll.visibility = if (thumbPageOpen) View.VISIBLE else View.GONE
+        }
+        // preview video, page buttons, play bar and status are always visible;
+        // preview itself is only hidden while the VideoView is playing.
+        if (::targetRow.isInitialized) targetRow.visibility = View.VISIBLE
+        if (::playRowView.isInitialized) playRowView.visibility = View.VISIBLE
+        paintTargets()
+        paintPageBtns()
+    }
+
+    private fun paintPageBtns() {
+        for ((btn, page, baseTint) in pageBtns) {
+            val p = if (page == 5) 0 else page
+            glassBtn(btn, if (p == currentPage) ORANGE else baseTint, false)
         }
     }
 
@@ -2915,7 +2983,15 @@ Format:
 
     private fun paintTargets() {
         targetBtns.forEachIndexed { i, b ->
-            glassBtn(b, if (i == edit.target) ORANGE else 0, false)
+            glassBtn(
+                b,
+                when {
+                    i == edit.target -> ORANGE
+                    i == currentPage -> 0xFF00897B.toInt()
+                    else -> 0
+                },
+                false
+            )
         }
     }
 
@@ -4161,29 +4237,27 @@ Format:
     // ================= Thumbnail =================
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (thumbPageOpen) {
-            openThumbPage(false)
-        } else {
-            super.onBackPressed()
+        when {
+            thumbPageOpen -> openThumbPage(false)
+            currentPage != PAGE_MAIN -> showPage(PAGE_MAIN)
+            else -> super.onBackPressed()
         }
     }
 
     private fun openThumbPage(open: Boolean) {
-        if (open && playing) stopPlay()
-        thumbPageOpen = open
-        applyThumbPage()
+        if (open) {
+            if (playing) stopPlay()
+            if (currentPage != PAGE_THUMB) prevPage = currentPage
+            thumbPageOpen = true
+            currentPage = PAGE_THUMB
+        } else {
+            thumbPageOpen = false
+            currentPage = if (prevPage == PAGE_THUMB) PAGE_MAIN else prevPage
+        }
+        applyPageVisibility()
     }
 
-    private fun applyThumbPage() {
-        if (!::thumbScroll.isInitialized) return
-        thumbScroll.visibility = if (thumbPageOpen) View.VISIBLE else View.GONE
-        scroll.visibility = if (thumbPageOpen) View.GONE else View.VISIBLE
-        preview.visibility = if (thumbPageOpen) View.GONE else View.VISIBLE
-        targetRow.visibility = if (thumbPageOpen) View.GONE else View.VISIBLE
-        if (::playRowView.isInitialized) {
-            playRowView.visibility = if (thumbPageOpen) View.GONE else View.VISIBLE
-        }
-    }
+    private fun applyThumbPage() = applyPageVisibility()
 
     private fun buildThumbnailUi(layout: LinearLayout) {
         layout.addView(Button(this).apply {
