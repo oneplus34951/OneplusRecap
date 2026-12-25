@@ -154,6 +154,12 @@ class MainActivity : Activity() {
     private var chunkSegs = org.json.JSONArray()
     private var chunkCopyBtn: Button? = null
     private var chunkPasteBtn: Button? = null
+    // Video-split send (>~4:50, Gemini 5-min limit): part by part Video+Whisper
+    private var splitIndex = 0
+    private var splitSegs = org.json.JSONArray()
+    private var splitSendBtn: Button? = null
+    private var splitPasteBtn: Button? = null
+    private var promptLangSpinner: Spinner? = null
     private val enLocales = listOf(
         java.util.Locale.US,
         java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.KOREA, java.util.Locale.JAPAN, java.util.Locale("hi", "IN"), java.util.Locale("th", "TH"),
@@ -207,6 +213,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         themeDim = 0.60f // fixed
         narr = prefs.getInt("narr", 0).coerceIn(0, 11)
+        promptLang = prefs.getInt("prompt_lang", 0).coerceIn(0, 12)
         dubMode = prefs.getBoolean("dub_mode", false)
         fuFadeOn = prefs.getBoolean("fu_fade", true)
         fuFreeze = prefs.getFloat("fu_freeze", 2.5f)
@@ -314,9 +321,9 @@ class MainActivity : Activity() {
         } else {
             "You are a video recap narrator. Watch this video and listen carefully to its audio."
         }
-        val names = listOf("", "Chinese", "English", "Thai", "Korean", "Hindi", "Tamil", "Bengali", "Japanese")
+        val names = listOf("", "Chinese", "English", "Thai", "Korean", "Hindi", "Tamil", "Bengali", "Japanese", "Cantonese", "Telugu", "Indonesian", "Filipino")
         val langLine = if (lang == 0) {
-            "The spoken language may be Chinese, English, Thai, Korean, Hindi, Tamil, Bengali or Japanese (it may change during the video). Detect it automatically."
+            "The spoken language may be Chinese, Cantonese, English, Thai, Korean, Hindi, Tamil, Telugu, Bengali, Japanese, Indonesian or Filipino (it may change during the video). Detect it automatically."
         } else {
             "The spoken language is mainly " + names[lang] + " (other languages may appear briefly)."
         }
@@ -775,19 +782,21 @@ Format:
         val promptLangs = listOf(
             t("အလိုအလျောက် သိမယ် (အကုန်)", "Auto detect (all)"),
             "Chinese (中文)", "English", "Thai (ไทย)", "Korean (한국어)",
-            "Hindi (हिन्दी)", "Tamil (தமிழ்)", "Bengali (বাংলা)", "Japanese (日本語)"
+            "Hindi (हिन्दी)", "Tamil (தமிழ்)", "Bengali (বাংলা)", "Japanese (日本語)",
+            "Cantonese (粵語)", "Telugu (తెలుగు)", "Indonesian", "Filipino"
         )
         layout.addView(Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, promptLangs)
-            setSelection(promptLang)
+            setSelection(promptLang.coerceIn(0, promptLangs.size - 1))
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                     promptLang = pos
+                    prefs.edit().putInt("prompt_lang", pos).apply()
                 }
 
                 override fun onNothingSelected(p: AdapterView<*>?) {}
             }
-        })
+        }.also { promptLangSpinner = it })
         layout.addView(Button(this).apply {
             text = t("အသံစာသား အချိန်ထုတ်မယ် (Whisper)", "Extract speech lines with times (Whisper)")
             setOnClickListener { runAsr() }
@@ -796,6 +805,14 @@ Format:
             text = t("Video + Whisper အချိန် Gemini ဆီ ပို့မယ် (အကောင်းဆုံး)", "Send video + Whisper times to Gemini (best)")
             setOnClickListener { sendVideoAndAsrToGemini() }
         })
+        layout.addView(Button(this).apply {
+            text = t("Video အပိုင်း Gemini ဆီ ပို့မယ် (ဗီဒီယိုရှည်အတွက်)", "Send video part to Gemini (for long videos)")
+            setOnClickListener { sendSplitPart() }
+        }.also { splitSendBtn = it })
+        layout.addView(Button(this).apply {
+            text = t("Video အပိုင်း အဖြေ Paste လုပ်မယ်", "Paste video part answer")
+            setOnClickListener { pasteSplitAnswer() }
+        }.also { splitPasteBtn = it })
         layout.addView(Button(this).apply {
             text = t("Prompt အပိုင်း ကူးမယ် (စာသားပဲ၊ ဗီဒီယိုရှည်လည်းရ)", "Copy prompt part (text only, long video OK)")
             setOnClickListener { copyChunkPrompt() }
@@ -887,6 +904,7 @@ Format:
             setOnClickListener { openThumbPage(true) }
         })
         refreshChunkBtns()
+        refreshSplitBtns()
         createPreview()
         buildSubtitleUi(layout)
         frameSections(layout)
@@ -1195,7 +1213,7 @@ Format:
     // ~85 MB အောက်မှာ ထားသည်။ 90 MB ကျော်နေသေးရင် ထပ်ချုံ့ပြီး ပြန် encode သည်။ ပြီးရင် Gallery ထဲ Auto Save လုပ်ပြီး
     // အဲဒီ Gallery ဖိုင်ကိုပဲ Prompt နဲ့အတူ Gemini app ဆီ တိုက်ရိုက်ပို့သည်။
     // တိုက်ရိုက်ပို့မရရင်လည်း Gallery (Movies/CineCut) ကနေ ရွေးပို့နိုင်သည်။
-    private fun shareVideoToGemini(promptOverride: String? = null) {
+    private fun shareVideoToGemini(promptOverride: String? = null, clipStartMs: Long = 0L, clipEndMs: Long = 0L, guideAfterSend: String? = null) {
         val video = videoUri
         if (video == null) {
             status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
@@ -1231,6 +1249,7 @@ Format:
             }
         }
         if (durSec <= 0) durSec = 600.0
+        if (clipEndMs > clipStartMs) durSec = (clipEndMs - clipStartMs) / 1000.0
         // ပစ်မှတ် ~85 MB (Gemini ကန့်သတ်ချက် 100 MB အောက် လုံခြုံသောအကွာ)။
         // အသံကို 96 kbps AAC အတိုင်း မချုံ့ဘဲ ထားသည် (စကားသံ ပီသဖို့၊ Whisper က
         // အချိန်/စာသားကို မူရင်းအရည်အသွေးနဲ့ ထုတ်ထားပြီးသား၊ Gemini က မြင်ကွင်းကြည့်ဖို့ အဓိက)။
@@ -1243,7 +1262,7 @@ Format:
             videoBitrate >= 550_000 -> 320
             else -> 270
         }
-        geminiEncodeAttempt(video, promptText, promptOverride, durSec, videoBitrate, shortSide, 0)
+        geminiEncodeAttempt(video, promptText, promptOverride, durSec, videoBitrate, shortSide, 0, clipStartMs, clipEndMs, guideAfterSend)
     }
 
     // Gemini အတွက် တစ်ကြိမ် encode လုပ်သည်။ ထွက်လာတဲ့ဖိုင် 90 MB ကျော်နေသေးရင်
@@ -1255,7 +1274,10 @@ Format:
         durSec: Double,
         videoBitrate: Int,
         shortSide: Int,
-        attempt: Int
+        attempt: Int,
+        clipStartMs: Long = 0L,
+        clipEndMs: Long = 0L,
+        guideAfterSend: String? = null
     ) {
         val scale = minOf(1.0, shortSide.toDouble() / minOf(vidW, vidH))
         val outW = maxOf(2, (vidW * scale).toInt() / 2 * 2)
@@ -1275,7 +1297,14 @@ Format:
             )
             .setEnableFallback(true)
             .build()
-        val item = EditedMediaItem.Builder(MediaItem.fromUri(video))
+        val mediaItem = if (clipEndMs > clipStartMs) {
+            val clip = MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(clipStartMs)
+                .setEndPositionMs(clipEndMs)
+                .build()
+            MediaItem.Builder().setUri(video).setClippingConfiguration(clip).build()
+        } else MediaItem.fromUri(video)
+        val item = EditedMediaItem.Builder(mediaItem)
             .setEffects(
                 Effects(
                     emptyList<AudioProcessor>(),
@@ -1312,7 +1341,7 @@ Format:
                             "ဖိုင်က ${String.format(Locale.US, "%.1f", outBytes / 1024.0 / 1024.0)} MB ရှိနေသေးလို့ ထပ်ချုံ့ပြီး ပြန်လုပ်နေသည်...",
                             "File is still ${String.format(Locale.US, "%.1f", outBytes / 1024.0 / 1024.0)} MB, compressing more and retrying..."
                         )
-                        geminiEncodeAttempt(video, promptText, promptOverride, durSec, nextBitrate, nextShort, attempt + 1)
+                        geminiEncodeAttempt(video, promptText, promptOverride, durSec, nextBitrate, nextShort, attempt + 1, clipStartMs, clipEndMs, guideAfterSend)
                         return@runTransformer
                     }
                     status.text = t("Gallery ထဲ သိမ်းနေသည်...", "Saving to Gallery...")
@@ -1334,7 +1363,8 @@ Format:
                                 val gem = Intent(send).setPackage("com.google.android.apps.bard")
                                 try {
                                     startActivity(gem)
-                                    if (promptOverride != null) guidePopup(t(
+                                    if (guideAfterSend != null) guidePopup(guideAfterSend)
+                                    else if (promptOverride != null) guidePopup(t(
                                         "Gemini က JSON အဖြေကို copy လုပ်ပြီး CineCut app ထဲ ပြန်လာပါ။ ပြီးရင် \"Clipboard ကနေ JSON ထည့်မယ်\" ခလုတ်ကို နှိပ်ပါ",
                                         "Copy the JSON answer from Gemini, come back to CineCut, then tap Paste JSON from clipboard"
                                     ))
@@ -1403,7 +1433,7 @@ Format:
             return
         }
         val dir = File(filesDir, "whisper")
-        val langCodes = listOf("", "zh", "en", "th", "ko", "hi", "ta", "bn", "ja")
+        val langCodes = listOf("", "zh", "en", "th", "ko", "hi", "ta", "bn", "ja", "yue", "te", "id", "tl")
         val lang = langCodes.getOrElse(promptLang) { "" }
         runJob(t("Whisper စစ်နေသည်...", "Checking Whisper...")) {
             if (!AsrEngine.isInstalled(dir)) {
@@ -1480,7 +1510,7 @@ Format:
         shareVideoToGemini(prompt)
     }
 
-    private fun buildAsrPrompt(withVideo: Boolean, chunkFrom: Int = -1, chunkTo: Int = -1): String? {
+    private fun buildAsrPrompt(withVideo: Boolean, chunkFrom: Int = -1, chunkTo: Int = -1, partFromSec: Double = -1.0, partToSec: Double = -1.0, partIndex: Int = 0, partTotal: Int = 0): String? {
         val f = File(filesDir, "asr_lines.json")
         if (!f.exists()) {
             status.text = t(
@@ -1499,22 +1529,53 @@ Format:
             status.text = t("Whisper စာသား မရှိပါ ❌", "No Whisper lines ❌")
             return null
         }
-        val from = if (chunkFrom >= 0) chunkFrom.coerceIn(0, arr.length()) else 0
-        val to = if (chunkTo > from) chunkTo.coerceAtMost(arr.length()) else arr.length()
+        val partMode = partFromSec >= 0 && partToSec > partFromSec
+        var from = if (chunkFrom >= 0) chunkFrom.coerceIn(0, arr.length()) else 0
+        var to = if (chunkTo > from) chunkTo.coerceAtMost(arr.length()) else arr.length()
+        if (partMode) {
+            from = arr.length(); to = 0
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (o.getDouble("end") > partFromSec && o.getDouble("start") < partToSec) {
+                    if (i < from) from = i
+                    to = i + 1
+                }
+            }
+            if (to <= from) {
+                status.text = t("ဒီအပိုင်းမှာ Whisper စာတန်း မရှိပါ ❌", "No Whisper lines in this part ❌")
+                return null
+            }
+        }
         val lineCount = to - from
-        val lastEnd = arr.getJSONObject(to - 1).getDouble("end")
-        val chunkNote = if (chunkFrom >= 0)
-            "This is part ${from / 5 + 1} of ${(arr.length() + 4) / 5} of one longer video. " +
-            "Write ONLY for the speech lines below (times are the real times in the full video); " +
-            "keep the story flowing naturally from the previous part, with consistent names.\n\n"
+        val lastEnd = if (partMode)
+            minOf(partToSec, arr.getJSONObject(to - 1).getDouble("end")) - partFromSec
+        else arr.getJSONObject(to - 1).getDouble("end")
+        val origNames = listOf("", "Chinese", "English", "Thai", "Korean", "Hindi", "Tamil", "Bengali", "Japanese", "Cantonese", "Telugu", "Indonesian", "Filipino")
+        val origLangLine = if (promptLang in 1 until origNames.size)
+            "The original spoken language of the video is mainly " + origNames[promptLang] + " (other languages may appear briefly).\n\n"
         else ""
+        val chunkNote = when {
+            partMode ->
+                "This attached video is part $partIndex of $partTotal of one longer video (the full video was split because of the 5-minute limit). " +
+                "All times below are RELATIVE to the start of THIS part video: 0.0 is the first frame of this part, and this part is " +
+                String.format(java.util.Locale.US, "%.1f", partToSec - partFromSec) + " seconds long. " +
+                "Write ONLY for this part; keep the story flowing naturally from the previous part, with consistent names. " +
+                "No segment may start or end after " + String.format(java.util.Locale.US, "%.1f", partToSec - partFromSec) + " seconds.\n\n"
+            chunkFrom >= 0 ->
+                "This is part ${from / 5 + 1} of ${(arr.length() + 4) / 5} of one longer video. " +
+                "Write ONLY for the speech lines below (times are the real times in the full video); " +
+                "keep the story flowing naturally from the previous part, with consistent names.\n\n"
+            else -> ""
+        }
         val linesText = StringBuilder()
         for (i in from until to) {
             val o = arr.getJSONObject(i)
+            val ls = if (partMode) maxOf(0.0, o.getDouble("start") - partFromSec) else o.getDouble("start")
+            val le = if (partMode) minOf(partToSec - partFromSec, o.getDouble("end") - partFromSec) else o.getDouble("end")
             linesText.append("[")
-                .append(String.format(java.util.Locale.US, "%.1f", o.getDouble("start")))
+                .append(String.format(java.util.Locale.US, "%.1f", ls))
                 .append("-")
-                .append(String.format(java.util.Locale.US, "%.1f", o.getDouble("end")))
+                .append(String.format(java.util.Locale.US, "%.1f", le))
                 .append("] ")
                 .append(o.getString("text"))
                 .append("\n")
@@ -1536,12 +1597,12 @@ Format:
             } else {
                 "Write natural spoken $outLang dialogue in each character's own tone, never word-for-word translation. No sound-word fillers. "
             }
-            return "You are a dubbing script writer. " + (if (withVideo) "Watch the attached video carefully. " else "") + "Below are speech lines transcribed from this video by Whisper, each with its REAL start and end time in seconds." + (if (withVideo) " The lines may contain transcription errors; trust the video when they disagree." else " Some words may be transcribed wrong; use the story context to understand them.") + "\n\n" + chunkNote +
+            return "You are a dubbing script writer. " + (if (withVideo) "Watch the attached video carefully. " else "") + "Below are speech lines transcribed from this video by Whisper, each with its REAL start and end time in seconds." + (if (withVideo) " The lines may contain transcription errors; trust the video when they disagree." else " Some words may be transcribed wrong; use the story context to understand them.") + "\n\n" + origLangLine + chunkNote +
                 "Write a $outLang DUB script: every segment is spoken AS the character on screen, in the first person, in their own tone and emotion. This is NOT recap narration: never describe characters from outside (never write things like 'he tells her' or 'in this scene she'), never summarise. Translate what each character actually says, the way a native speaker would say it. $spokenDub\n\n" +
                 "Rules:\n" +
                 "- MOST IMPORTANT: keep the timing of every line EXACTLY as given. Never move dialogue earlier or later, never change the order.\n" +
-                "- There are ${arr.length()} speech lines and the last one ends at " +
-                String.format(java.util.Locale.US, "%.1f", arr.getJSONObject(arr.length() - 1).getDouble("end")) +
+                "- There are $lineCount speech lines and the last one ends at " +
+                String.format(java.util.Locale.US, "%.1f", lastEnd) +
                 " seconds. Cover ALL of them from first to last; never stop early. Check your last segment end equals that final end time.\n" +
                 "- SENTENCE BY SENTENCE, like real dubbing: translate EVERY sentence the characters speak, in order, one segment per sentence. NEVER merge sentences, NEVER summarise, NEVER drop a sentence. If the original says three sentences, the dub must say three sentences. If one speech line contains several sentences, split that line's time window into consecutive segments, one per sentence, dividing the time in proportion to each sentence's length. If two different characters speak inside one line, split per character as well.\n" +
                 "- COUNT CHECK before answering: count the sentences in the speech lines and count your segments. Your segment count must be at least the number of speech lines ($lineCount) and close to the number of original sentences. If it is much smaller, you have summarised: rewrite sentence by sentence.\n" +
@@ -1576,7 +1637,7 @@ Format:
         } else {
             "You are a video recap narrator. Below are speech lines transcribed from a video by Whisper, each with its REAL start and end time in seconds.\n\n"
         }
-        val prompt = intro + chunkNote +
+        val prompt = intro + origLangLine + chunkNote +
             "Rewrite them as a $outLang recap narration. $style" +
             "Do not translate word for word; retell what is happening. Keep names of people and places consistent, and write personal names by their sound (transliteration), never translate the meaning of a name or title word by word (for example a name like 王妈 must stay a name, not become an aunt or a mother; titles such as 三太子 should become a natural Burmese form a listener understands, such as နဂါးမင်းသားလေး, not a hard transliteration). Translate food and object names correctly and naturally (for example 豆腐 is tofu). Some transcribed words may be wrong; use the story context to fix obvious errors, but do not invent events that are not in the lines.\n\n" +
             "Rules:\n" +
@@ -1617,7 +1678,10 @@ Format:
     private fun resetChunks() {
         chunkIndex = 0
         chunkSegs = org.json.JSONArray()
+        splitIndex = 0
+        splitSegs = org.json.JSONArray()
         refreshChunkBtns()
+        refreshSplitBtns()
     }
 
     private fun copyChunkPrompt() {
@@ -1692,6 +1756,136 @@ Format:
         }
     }
 
+
+    // ---------- Video-split send (long video -> parts < 5 min, Video+Whisper) ----------
+    private fun splitBounds(): List<Pair<Double, Double>> {
+        val dur = durMs / 1000.0
+        if (dur <= 290.0) return emptyList()
+        val n = Math.ceil(dur / 290.0).toInt()
+        val lineEnds = ArrayList<Double>()
+        try {
+            val arr = org.json.JSONArray(File(filesDir, "asr_lines.json").readText())
+            for (i in 0 until arr.length()) lineEnds.add(arr.getJSONObject(i).getDouble("end"))
+        } catch (e: Exception) {
+        }
+        val bounds = ArrayList<Pair<Double, Double>>()
+        var prev = 0.0
+        for (i in 1 until n) {
+            var target = dur * i / n
+            // cut near a Whisper line end when one is close, so no line is split
+            val near = lineEnds.minByOrNull { Math.abs(it - target) }
+            if (near != null && Math.abs(near - target) <= 25.0 && near > prev + 30.0 && near < dur - 30.0) target = near
+            bounds.add(prev to target)
+            prev = target
+        }
+        bounds.add(prev to dur)
+        return bounds
+    }
+
+    private fun refreshSplitBtns() {
+        val total = splitBounds().size
+        splitSendBtn?.text = if (total > 0)
+            t("Video အပိုင်း ${minOf(splitIndex + 1, total)}/$total Gemini ဆီ ပို့မယ်",
+              "Send video part ${minOf(splitIndex + 1, total)}/$total to Gemini")
+        else t("Video အပိုင်း Gemini ဆီ ပို့မယ် (ဗီဒီယိုရှည်အတွက်)", "Send video part to Gemini (for long videos)")
+        splitPasteBtn?.text = if (total > 0)
+            t("Video အပိုင်း ${minOf(splitIndex + 1, total)}/$total အဖြေ Paste လုပ်မယ်",
+              "Paste video part ${minOf(splitIndex + 1, total)}/$total answer")
+        else t("Video အပိုင်း အဖြေ Paste လုပ်မယ်", "Paste video part answer")
+    }
+
+    private fun sendSplitPart() {
+        val bounds = splitBounds()
+        if (bounds.isEmpty()) {
+            status.text = t(
+                "ဗီဒီယိုက ၅ မိနစ်အောက်မို့ အပိုင်းခွဲစရာ မလိုပါ — \"Video + Whisper အချိန် Gemini ဆီ ပို့မယ်\" ခလုတ်ကို သုံးပါနော်",
+                "Video is under 5 minutes, no split needed - use the Send video + Whisper button"
+            )
+            return
+        }
+        if (splitIndex >= bounds.size) {
+            splitIndex = 0
+            splitSegs = org.json.JSONArray()
+        }
+        val (fromSec, toSec) = bounds[splitIndex]
+        val prompt = buildAsrPrompt(
+            withVideo = true, partFromSec = fromSec, partToSec = toSec,
+            partIndex = splitIndex + 1, partTotal = bounds.size
+        ) ?: return
+        refreshSplitBtns()
+        shareVideoToGemini(
+            prompt,
+            clipStartMs = Math.round(fromSec * 1000),
+            clipEndMs = Math.round(toSec * 1000),
+            guideAfterSend = t(
+                "Gemini က JSON အဖြေကို copy လုပ်ပြီး CineCut app ထဲ ပြန်လာပါ။ ပြီးရင် \"Video အပိုင်း ${splitIndex + 1}/${bounds.size} အဖြေ Paste လုပ်မယ်\" ခလုတ်ကို နှိပ်ပါ",
+                "Copy the JSON answer from Gemini, come back to CineCut, then tap Paste video part ${splitIndex + 1}/${bounds.size} answer"
+            )
+        )
+    }
+
+    private fun pasteSplitAnswer() {
+        val bounds = splitBounds()
+        if (bounds.isEmpty()) {
+            status.text = t("အပိုင်းခွဲထားတာ မရှိပါ ❌", "No split parts ❌")
+            return
+        }
+        if (splitIndex >= bounds.size) {
+            status.text = t("အပိုင်းအားလုံး ပြီးပါပြီ ✅ အသံထုတ်တဲ့ ခလုတ်ကို နှိပ်ပါ",
+                "All parts done ✅ Tap the generate voice button")
+            return
+        }
+        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = cm.primaryClip
+        val txt = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this).toString() else ""
+        val a = txt.indexOf('[')
+        val b = txt.lastIndexOf(']')
+        if (a < 0 || b <= a) {
+            status.text = t("Clipboard ထဲမှာ JSON မတွေ့ပါ ❌ အဖြေကို အရင် copy လုပ်ပါနော်",
+                "No JSON on the clipboard ❌ Copy the answer first")
+            return
+        }
+        val part = try { org.json.JSONArray(txt.substring(a, b + 1)) } catch (e: Exception) { null }
+        if (part == null || part.length() == 0) {
+            status.text = t("JSON မမှန်ပါ ❌ အဖြေကို သေချာ copy လုပ်ပြီး ပြန်စမ်းပါနော်",
+                "Invalid JSON ❌ Copy the answer carefully and try again")
+            return
+        }
+        // validate everything first; only then append (offset to full-video times)
+        val offset = bounds[splitIndex].first
+        val checked = ArrayList<org.json.JSONObject>()
+        for (i in 0 until part.length()) {
+            val o = part.optJSONObject(i)
+            if (o == null || !o.has("start") || !o.has("end") || !o.has("text") ||
+                o.optDouble("end", -1.0) <= o.optDouble("start", -1.0)
+            ) {
+                status.text = t("JSON ပုံစံ မမှန်ပါ ❌ start/end/text ပါရပါမယ်၊ အပိုင်း မကျော်သေးပါ",
+                    "JSON format is wrong ❌ Each segment needs start/end/text; part not advanced")
+                return
+            }
+            val no = org.json.JSONObject(o.toString())
+            no.put("start", Math.round((o.getDouble("start") + offset) * 10) / 10.0)
+            no.put("end", Math.round((o.getDouble("end") + offset) * 10) / 10.0)
+            checked.add(no)
+        }
+        for (o in checked) splitSegs.put(o)
+        splitIndex++
+        input.setText(splitSegs.toString(2))
+        parseJson()
+        refreshSplitBtns()
+        if (splitIndex >= bounds.size) {
+            guidePopup(t(
+                "Video အပိုင်း ${bounds.size} ခုလုံး ပြီးပါပြီ ✅ JSON ပေါင်းပြီးပါပြီ — အသံထုတ်တဲ့ ခလုတ်ကို နှိပ်ပါ",
+                "All ${bounds.size} video parts done ✅ JSON merged - tap the generate voice button"
+            ))
+        } else {
+            status.text = t(
+                "Video အပိုင်း $splitIndex/${bounds.size} ရပါပြီ ✅ နောက်တစ်ဆင့် \"Video အပိုင်း ${splitIndex + 1}/${bounds.size} Gemini ဆီ ပို့မယ်\" နှိပ်ပါ",
+                "Video part $splitIndex/${bounds.size} received ✅ Next: tap Send video part ${splitIndex + 1}/${bounds.size} to Gemini"
+            )
+        }
+    }
+
     private fun sendAsrToGemini() {
         val prompt = buildAsrPrompt(withVideo = false) ?: return
         val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -1749,7 +1943,10 @@ Format:
                 status.text = result
                 when {
                     result.contains("အသံစာသား ရပါပြီ") || result.contains("Speech lines ready") ->
-                        guidePopup(t(
+                        guidePopup(if (splitBounds().isNotEmpty()) t(
+                            "ဗီဒီယိုရှည်မို့ \"Video အပိုင်း 1/${splitBounds().size} Gemini ဆီ ပို့မယ်\" ခလုတ်ကို နှိပ်ပါ (အပိုင်းလိုက် ပို့ရပါမယ်)",
+                            "Long video: tap Send video part 1/${splitBounds().size} to Gemini (send part by part)"
+                        ) else t(
                             "\"Video + Whisper အချိန် Gemini ဆီ ပို့မယ် (အကောင်းဆုံး)\" ခလုတ်ကို နှိပ်ပါ",
                             "Tap Send video + Whisper times to Gemini (best)"
                         ))
@@ -4228,6 +4425,7 @@ Format:
             retriever = r
             runOnUiThread {
                 durMs = dur
+                refreshSplitBtns()
                 seekBar.max = maxOf(1, (dur / 100).toInt())
                 seekBar.progress = 0
                 edit.zoom = 1f
@@ -5761,29 +5959,61 @@ Format:
             val firstText = segments()?.firstOrNull()?.text
             if (firstText != null) sampleText = firstText
             frameWorker.execute { openRetriever(uri) }
-            try {
-                android.app.AlertDialog.Builder(this)
-                    .setTitle(t("ဗီဒီယို ရွေးပြီးပါပြီ ✅", "Video chosen"))
-                    .setMessage(t("ဒီဗီဒီယိုကို ဘယ်လိုလုပ်မလဲ?", "What do you want to make?"))
-                    .setPositiveButton("Recap လုပ်မယ်") { _, _ ->
-                        dubMode = false
-                        prefs.edit().putBoolean("dub_mode", false).apply()
-                        guidePopup(t(
-                            "\"အသံစာသား အချိန်ထုတ်မယ် (Whisper)\" ခလုတ်ကို နှိပ်ပါ",
-                            "Tap Extract speech lines (Whisper)"
-                        ))
-                    }
-                    .setNegativeButton("Dub လုပ်မယ်") { _, _ ->
-                        dubMode = true
-                        prefs.edit().putBoolean("dub_mode", true).apply()
-                        guidePopup(t(
-                            "Dub mode ရွေးပြီးပါပြီ ✅\n\"အသံစာသား အချိန်ထုတ်မယ် (Whisper)\" ခလုတ်ကို နှိပ်ပါ",
-                            "Dub mode chosen. Tap Extract speech lines (Whisper)"
-                        ))
-                    }
-                    .show()
-            } catch (e: Throwable) {
-            }
+            showOriginalLangPopup()
+        }
+    }
+
+
+    // ဗီဒီယိုရွေးပြီးရင် ပထမဆုံး မူရင်းဘာသာစကား ရွေးခိုင်းသည် (Gemini Prompt အတွက်)၊
+    // ပြီးမှ Recap/Dub ရွေးတဲ့ popup အရင်အတိုင်း ပြသည်။
+    private fun showOriginalLangPopup() {
+        val labels = arrayOf(
+            t("အလိုအလျောက် သိမယ် (အကုန်)", "Auto detect (all)"),
+            "တရုတ် (Chinese)", "ကိုရီးယား (Korean)", "အင်္ဂလိပ် (English)",
+            "ဂျပန် (Japanese)", "ကန်တုံ (Cantonese)", "ထိုင်း (Thai)",
+            "ဟင်ဒီ (Hindi)", "တမီးလ် (Tamil)", "တီလူဂူ (Telugu)",
+            "အင်ဒိုနီးရှား (Indonesian)", "ဖိလစ်ပိုင် (Filipino)", "ဘင်္ဂါလီ (Bengali)"
+        )
+        val values = intArrayOf(0, 1, 4, 2, 8, 9, 3, 5, 6, 10, 11, 12, 7)
+        try {
+            android.app.AlertDialog.Builder(this)
+                .setTitle(t("Gemini Prompt (ဗီဒီယို ဘာစကားလဲ ရွေးပေးပါ)", "Gemini Prompt (choose the video language)"))
+                .setItems(labels) { _, which ->
+                    promptLang = values[which]
+                    prefs.edit().putInt("prompt_lang", promptLang).apply()
+                    promptLangSpinner?.setSelection(promptLang)
+                    showRecapDubPopup()
+                }
+                .setNegativeButton(t("ကျော်မယ်", "Skip")) { _, _ -> showRecapDubPopup() }
+                .show()
+        } catch (e: Throwable) {
+            showRecapDubPopup()
+        }
+    }
+
+    private fun showRecapDubPopup() {
+        try {
+            android.app.AlertDialog.Builder(this)
+                .setTitle(t("ဗီဒီယို ရွေးပြီးပါပြီ ✅", "Video chosen"))
+                .setMessage(t("ဒီဗီဒီယိုကို ဘယ်လိုလုပ်မလဲ?", "What do you want to make?"))
+                .setPositiveButton("Recap လုပ်မယ်") { _, _ ->
+                    dubMode = false
+                    prefs.edit().putBoolean("dub_mode", false).apply()
+                    guidePopup(t(
+                        "\"အသံစာသား အချိန်ထုတ်မယ် (Whisper)\" ခလုတ်ကို နှိပ်ပါ",
+                        "Tap Extract speech lines (Whisper)"
+                    ))
+                }
+                .setNegativeButton("Dub လုပ်မယ်") { _, _ ->
+                    dubMode = true
+                    prefs.edit().putBoolean("dub_mode", true).apply()
+                    guidePopup(t(
+                        "Dub mode ရွေးပြီးပါပြီ ✅\n\"အသံစာသား အချိန်ထုတ်မယ် (Whisper)\" ခလုတ်ကို နှိပ်ပါ",
+                        "Dub mode chosen. Tap Extract speech lines (Whisper)"
+                    ))
+                }
+                .show()
+        } catch (e: Throwable) {
         }
     }
 
