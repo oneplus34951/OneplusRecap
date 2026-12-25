@@ -507,6 +507,16 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
             invalidate()
         }
     var sample = "စာတန်း နမူနာ"
+    // Preview height cap as a fraction of screen height; shrunk on setting
+    // pages so the whole setting page fits below without scrolling.
+    var maxHFrac = 0.28f
+        set(v) {
+            if (field != v) {
+                field = v
+                requestLayout()
+                invalidate()
+            }
+        }
     var onDrop: (() -> Unit)? = null
     var onTargetChanged: (() -> Unit)? = null
 
@@ -535,7 +545,7 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         val f = frame
         val srcAr = if (f != null && f.height > 0) f.width.toFloat() / f.height else 16f / 9f
         val ar = 1f / edit.outAspect(srcAr)
-        val maxH = resources.displayMetrics.heightPixels * 0.28f
+        val maxH = resources.displayMetrics.heightPixels * maxHFrac
         var w = maxW
         var h = w * ar
         if (h > maxH) {

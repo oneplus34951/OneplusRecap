@@ -172,7 +172,7 @@ class MainActivity : Activity() {
         "about 3 to 4 Vietnamese syllable-words per second"
     )
     private fun langIdx() = (narr - 1).coerceIn(0, enLocales.size - 1)
-    private val sectionViews = arrayOfNulls<View>(16)
+    private val sectionViews = arrayOfNulls<View>(17)
     // ---- page navigation: one page per setting, preview always on top ----
     private val PAGE_MAIN = -1
     private val PAGE_THUMB = 100
@@ -896,7 +896,8 @@ Format:
             pageLayouts[page]?.let { return it }
             val pl = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(32, 24, 32, 32)
+                if (page == PAGE_MAIN) setPadding(32, 24, 32, 32)
+                else setPadding(16, 8, 16, 12)
             }
             val sv = ScrollView(this)
             sv.addView(pl)
@@ -926,7 +927,7 @@ Format:
         // Thumbnail ကို သီးခြားစာမျက်နှာအဖြစ် ခွဲထား
         val thumbLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 24, 32, 32)
+            setPadding(16, 8, 16, 12)
         }
         buildThumbnailUi(thumbLayout)
         for (i in 0 until thumbLayout.childCount) {
@@ -951,6 +952,13 @@ Format:
         applyTheme()
         status.setBackgroundColor(0x66000000)
         applyGlass(root)
+        // Setting pages: compact controls so the whole page fits below the
+        // (shrunk) preview without scrolling. Main page keeps normal sizes.
+        for ((page, sv) in pageScrolls) {
+            if (page != PAGE_MAIN) compactPage(sv)
+        }
+        compactPage(thumbScroll)
+        applyPageVisibility()
 
         input.setText(prevInput)
         if (prevVideoInfo != null && videoUri != null) videoInfo.text = prevVideoInfo
@@ -2872,7 +2880,8 @@ Format:
                 smallBtn("Thumbnail", 0xFF00897B.toInt(), PAGE_THUMB) { openThumbPage(true) },
                 smallBtn("Filters", 0xFF039BE5.toInt(), 13) { showPage(13) },
                 smallBtn(t("စာတန်းပြေး", "Scrolling text"), 0xFF6A1B9A.toInt(), 14) { showPage(14) },
-                smallBtn("Title", 0xFFEF6C00.toInt(), 15) { showPage(15) }
+                smallBtn("Title", 0xFFEF6C00.toInt(), 15) { showPage(15) },
+                smallBtn(t("စာတန်း ၁/၂/၃", "Captions 1/2/3"), 0xFF6A1B9A.toInt(), 16) { showPage(16) }
             )
         )
         targetRow = LinearLayout(this).apply {
@@ -2904,12 +2913,103 @@ Format:
         if (::thumbScroll.isInitialized) {
             thumbScroll.visibility = if (thumbPageOpen) View.VISIBLE else View.GONE
         }
-        // preview video, page buttons, play bar and status are always visible;
-        // preview itself is only hidden while the VideoView is playing.
-        if (::targetRow.isInitialized) targetRow.visibility = View.VISIBLE
-        if (::playRowView.isInitialized) playRowView.visibility = View.VISIBLE
+        // Preview stays on top on every page. On setting pages it shrinks and
+        // the play bar + status hide, so the setting page below shows fully
+        // without scrolling. Main page: normal preview, play + status shown.
+        val onMain = !thumbPageOpen && currentPage == PAGE_MAIN
+        if (!onMain && playing) stopPlay()
+        if (::preview.isInitialized) preview.maxHFrac = if (onMain) 0.28f else 0.12f
+        if (::targetRow.isInitialized) {
+            targetRow.visibility = View.VISIBLE
+            compactTargetRow(onMain)
+        }
+        if (::playRowView.isInitialized) {
+            playRowView.visibility = if (onMain) View.VISIBLE else View.GONE
+        }
+        if (::status.isInitialized) {
+            status.visibility = if (onMain) View.VISIBLE else View.GONE
+        }
         paintTargets()
         paintPageBtns()
+    }
+
+    // Page buttons: full height on Main, shorter on setting pages.
+    private fun compactTargetRow(onMain: Boolean) {
+        fun walk(v: View) {
+            if (v is Button) {
+                val h = dp(if (onMain) 44 else 28)
+                v.minHeight = h
+                v.minimumHeight = h
+                v.setPadding(dp(2), dp(if (onMain) 6 else 2), dp(2), dp(if (onMain) 6 else 2))
+            }
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        if (::targetRow.isInitialized) walk(targetRow)
+    }
+
+    // Shrink margins/padding/heights inside a setting page so it fits one
+    // screen below the preview. Idempotent caps only (safe to re-run).
+    private fun compactPage(v: View) {
+        val lp = v.layoutParams as? LinearLayout.LayoutParams
+        if (lp != null) {
+            if (lp.topMargin > dp(2)) lp.topMargin = dp(2)
+            if (lp.bottomMargin > dp(2)) lp.bottomMargin = dp(2)
+            v.layoutParams = lp
+        }
+        when (v) {
+            is Button -> {
+                if (v.minHeight > dp(36)) v.minHeight = dp(36)
+                if (v.minimumHeight > dp(36)) v.minimumHeight = dp(36)
+                v.setPadding(
+                    v.paddingLeft, minOf(v.paddingTop, dp(4)),
+                    v.paddingRight, minOf(v.paddingBottom, dp(4))
+                )
+                val sp = v.textSize / resources.displayMetrics.scaledDensity
+                if (sp > 12.5f) v.textSize = 12.5f
+            }
+            is SeekBar -> {
+                if (v.minimumHeight > dp(24)) v.minimumHeight = dp(24)
+            }
+            is Spinner -> {
+                if (v.minimumHeight > dp(36)) v.minimumHeight = dp(36)
+                v.setPadding(v.paddingLeft, dp(2), v.paddingRight, dp(2))
+            }
+            is EditText -> {
+                v.setPadding(dp(8), dp(4), dp(8), dp(4))
+                val sp = v.textSize / resources.displayMetrics.scaledDensity
+                if (sp > 14f) v.textSize = 14f
+            }
+            is TextView -> {
+                if (v.tag != "keep") {
+                    val sp = v.textSize / resources.displayMetrics.scaledDensity
+                    if (sp > 13.5f) v.textSize = 13.5f
+                }
+                v.setPadding(
+                    v.paddingLeft, minOf(v.paddingTop, dp(4)),
+                    v.paddingRight, minOf(v.paddingBottom, dp(2))
+                )
+            }
+            is ViewGroup -> {
+                // framed box padding
+                if (v is LinearLayout && v.background != null) {
+                    v.setPadding(
+                        minOf(v.paddingLeft, dp(8)), minOf(v.paddingTop, dp(4)),
+                        minOf(v.paddingRight, dp(8)), minOf(v.paddingBottom, dp(6))
+                    )
+                }
+                for (i in 0 until v.childCount) compactPage(v.getChildAt(i))
+            }
+            else -> {
+                // colour swatches are plain 96px views
+                val p = v.layoutParams
+                if (p != null && p.width == 96 && p.height == 96) {
+                    p.width = 64
+                    p.height = 64
+                    (p as? LinearLayout.LayoutParams)?.setMargins(6, 4, 6, 4)
+                    v.layoutParams = p
+                }
+            }
+        }
     }
 
     private fun paintPageBtns() {
@@ -3148,9 +3248,8 @@ Format:
             style.sizeFrac = 0.02f + it * 0.0008f
         }
 
-        // ---------- extra timed captions စာတန်း ၁/၂/၃ ----------
-        layout.addView(label(t("စာတန်း ၁ / ၂ / ၃ (အချိန်ရွေးပြီး ထိုးမယ့် စာတန်းများ)",
-            "Captions 1 / 2 / 3 (timed extra texts)")))
+        // ---------- extra timed captions စာတန်း ၁/၂/၃ (own page, fits one screen) ----------
+        sectionViews[16] = section(layout, t("စာတန်း ၁ / ၂ / ၃", "Captions 1 / 2 / 3"))
         val capNums = listOf("၁", "၂", "၃")
         for (i in 0 until 3) {
             layout.addView(EditText(this).apply {
