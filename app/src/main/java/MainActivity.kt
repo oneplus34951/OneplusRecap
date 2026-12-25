@@ -1219,7 +1219,7 @@ Format:
             .setRequestedVideoEncoderSettings(
                 VideoEncoderSettings.Builder()
                     .setBitrate(videoBitrate)
-                    .setBitrateMode(VideoEncoderSettings.BITRATE_MODE_CBR)
+                    .setBitrateMode(android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
                     .build()
             )
             .setRequestedAudioEncoderSettings(
