@@ -334,7 +334,7 @@ class MainActivity : Activity() {
             "Write a Burmese video-recap narration of the whole video, in natural spoken Burmese that sounds good when read aloud, like a recap channel retelling the story. " +
                 "The segments together must read as ONE continuous flowing story, not as separate standalone sentences read one by one. Link events with connective clauses such as \"…မြင်လိုက်တဲ့အခါ…\", \"…ကြားလိုက်ရတဲ့အချိန်မှာ…\", \"…ပြီးတဲ့နောက်မှာတော့…\", \"ဒါကြောင့်မို့လို့…\", \"ဒါပေမဲ့…\" and \"အဲဒီနောက်မှာတော့…\", for example \"သူခိုးက ခေါင်မိုးပေါ် ရောက်နေတာကို နဂါးလေး မြင်လိုက်တဲ့အခါ တက်ရောက်ဖမ်းဆီးလိုက်တယ်\". " +
                 "Vary the sentence endings like a real recap narrator: mix \"လိုက်တယ်\", \"သွားတယ်\", \"ခဲ့တယ်\", \"နေတယ်\", \"လိုက်တော့တယ်\" and \"သွားတော့တယ်\". Do NOT end every segment with \"ပါတယ်\" (for example not \"ပြောလိုက်ပါတယ်\", \"ကျသွားပါတယ်\", \"ဖမ်းလိုက်ပါတယ်\" again and again); use \"ပါတယ်\" only occasionally. " +
-                "Do not use the same connector in every segment, and do not add connectors just to fill time. Do not translate word for word. Keep names of people and places consistent. Keep it short and clear."
+                "Do not use the same connector in every segment, and do not add connectors just to fill time. Do not translate word for word. Keep names of people and places consistent. Describe the visible actions, emotions, places and objects in detail; never write generic filler like \"ဇာတ်လမ်းက စတင်လိုက်တယ်\" or \"နောက်ခံတေးဂီတသံနဲ့အတူ\" without saying who does what and why. Good style: \"တံငါသည်လေးက ရှင်းစမ်းမှာ ငါးတစ်ကောင် ဖမ်းမိလို့ ချက်စားဖို့ ပြင်လိုက်ပါတယ်\" — a long complete sentence with cause, action and result."
         }
         // အသံထုတ်ချိန်မှာ segment အချိန်ကို speed နဲ့ စားထားလို့ (ဥပမာ speed 1.5 ဆို
         // 6 စက္ကန့် segment က အသံ 4 စက္ကန့်ပဲ ရတယ်) prompt စာပမာဏကို speed အလိုက်
@@ -355,8 +355,8 @@ class MainActivity : Activity() {
                 String.format(java.util.Locale.US, "%.0f", 10.0 / speed) +
                 " Burmese characters per second of segment time (for example, a 6-second segment: at most about " +
                 Math.round(60.0 / speed) + " characters including spaces). " +
-                "Do not write enough to fill the full segment length, and do not add filler details just to fill time. " +
-                "Short sentences are better than long ones. Leaving a short pause is better than squeezing in more words."
+                "Use about 85 percent of that allowance with real story detail (visible action, emotion, reason), never generic filler. " +
+                "Long complete flowing sentences are better than short choppy ones, but never exceed the allowance."
         }
         val durSec = durMs / 1000.0
         val durLine = if (durMs > 0) {
@@ -813,14 +813,7 @@ Format:
             text = t("Video အပိုင်း အဖြေ Paste လုပ်မယ်", "Paste video part answer")
             setOnClickListener { pasteSplitAnswer() }
         }.also { splitPasteBtn = it })
-        layout.addView(Button(this).apply {
-            text = t("Prompt အပိုင်း ကူးမယ် (စာသားပဲ၊ ဗီဒီယိုရှည်လည်းရ)", "Copy prompt part (text only, long video OK)")
-            setOnClickListener { copyChunkPrompt() }
-        }.also { chunkCopyBtn = it })
-        layout.addView(Button(this).apply {
-            text = t("အပိုင်း အဖြေ Paste လုပ်မယ်", "Paste part answer")
-            setOnClickListener { pasteChunkAnswer() }
-        }.also { chunkPasteBtn = it })
+        // စာသား Prompt အပိုင်းခွဲ ခလုတ်တွေ ဖျက်ထားသည် (အရေးအသား တိုလို့၊ ခလုတ်ရှုပ်လို့)
         layout.addView(Button(this).apply {
             text = t("Clipboard ကနေ JSON ထည့်မယ်", "Paste JSON from clipboard")
             setOnClickListener { pasteJsonFromClipboard() }
@@ -1353,6 +1346,16 @@ Format:
                             runOnUiThread {
                                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                                 busy = false
+                                // Prompt ကို Gemini မဖွင့်ခင် ချက်ချင်း Clipboard ထဲ ထပ်ကူးသည်
+                                // (encode ကြာချိန်အတွင်း clipboard ပြောင်းသွားနိုင်လို့)။
+                                // EXTRA_TEXT ပါ တွဲပို့သည်; Gemini က မပြရင် long-press Paste လုပ်ရုံပဲ။
+                                clipboardSet(promptText)
+                                android.widget.Toast.makeText(
+                                    this@MainActivity,
+                                    t("Prompt ကို Clipboard ထဲ ကူးထားပါပြီ ✅ Gemini မှာ စာရိုက်တဲ့နေရာ long-press နှိပ်ပြီး Paste လုပ်ပါ",
+                                      "Prompt copied to clipboard ✅ In Gemini, long-press the message box and Paste"),
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
                                 val send = Intent(Intent.ACTION_SEND).apply {
                                     type = "video/mp4"
                                     putExtra(Intent.EXTRA_STREAM, saved)
@@ -1369,7 +1372,7 @@ Format:
                                         "Copy the JSON answer from Gemini, come back to CineCut, then tap Paste JSON from clipboard"
                                     ))
                                     status.text = t(
-                                        "ဗီဒီယို လျှော့ပြီး Gemini ကို ဖွင့်ပါပြီ ✅ (${String.format(Locale.US, "%.1f", mb)} MB, ${outW}x${outH})\nGallery Movies/CineCut ထဲလည်း သိမ်းထားပါတယ်။ Prompt မပါရင် clipboard ကနေ paste လုပ်ပြီး ပို့ပါ။ အဖြေ JSON ကို copy လုပ်ပြီး ပြန်လာပါ",
+                                        "ဗီဒီယို လျှော့ပြီး Gemini ကို ဖွင့်ပါပြီ ✅ (${String.format(Locale.US, "%.1f", mb)} MB, ${outW}x${outH})\nGallery Movies/CineCut ထဲလည်း သိမ်းထားပါတယ်။ Prompt မပေါ်ရင် စာရိုက်တဲ့နေရာ long-press နှိပ်ပြီး Paste လုပ်ပါ။ အဖြေ JSON ကို copy လုပ်ပြီး ပြန်လာပါ",
                                         "Reduced video ready, Gemini opened ✅ (${String.format(Locale.US, "%.1f", mb)} MB, ${outW}x${outH})\nAlso saved in Gallery Movies/CineCut. If the prompt is missing, paste it from clipboard and send. Copy the JSON answer, then come back"
                                     )
                                 } catch (e: Exception) {
@@ -1617,16 +1620,17 @@ Format:
 
         val style = if (narr == 0) {
             "Write natural spoken Burmese like a popular recap channel narrator retelling the story to viewers who cannot see the original dialogue. The segments together must read as ONE continuous flowing story, not separate sentences read one by one. Link events with connective clauses such as \"…မြင်လိုက်တဲ့အခါ…\", \"…ကြားလိုက်ရတဲ့အချိန်မှာ…\", \"…ပြီးတဲ့နောက်မှာတော့…\", \"ဒါပေမဲ့…\" and \"အဲဒီနောက်မှာတော့…\". Vary the endings: mix \"လိုက်တယ်\", \"သွားတယ်\", \"ခဲ့တယ်\", \"နေတယ်\", \"လိုက်တော့တယ်\". Do NOT end every segment with \"ပါတယ်\"; use it only occasionally. Do not repeat the subject (\"သူက\", \"သူမက\") at the start of every segment; once a character is introduced, continue with the action, and vary how each segment begins. Add the emotion and small story details that the lines imply (surprise, gratitude, fear, joy) so it sounds like storytelling, not a summary list.\n" +
-            "Good example style: \"ငါးဖမ်းသမားလေးက နဂါးမင်းသားလေးကို လွှတ်ပေးလိုက်တဲ့အခါ မင်းသားလေးက ကျေးဇူးတင်လွန်းလို့ ဆုသုံးခု တောင်းခွင့်ပေးခဲ့တယ်\" and \"ဒါပေမဲ့ နောက်ဆုံးဆုကိုတော့ သူက ထူးထူးဆန်းဆန်း တောင်းလိုက်တော့တယ်\".\n" +
+            "Good example style: \"တံငါသည်လေးက ရှင်းစမ်းမှာ ငါးတစ်ကောင် ဖမ်းမိလို့ ချက်စားဖို့ ပြင်လိုက်ပါတယ်\" and \"ငါးဖမ်းသမားလေးက နဂါးမင်းသားလေးကို လွှတ်ပေးလိုက်တဲ့အခါ မင်းသားလေးက ကျေးဇူးတင်လွန်းလို့ ဆုသုံးခု တောင်းခွင့်ပေးခဲ့တယ်\" and \"ဒါပေမဲ့ နောက်ဆုံးဆုကိုတော့ သူက ထူးထူးဆန်းဆန်း တောင်းလိုက်တော့တယ်\". Notice how each good segment is a LONG complete sentence with a cause, an action and a result, flowing into the next segment like a story being told.\n" +
+            "Describe what is VISIBLE in the video: the actions, facial expressions, emotions, places and objects, not only the spoken words. When nobody speaks, narrate the visible action in detail instead of writing generic filler. NEVER write generic filler like \"ဇာတ်လမ်းက စတင်လိုက်တယ်\", \"နောက်ခံတေးဂီတသံနဲ့အတူ\", \"အခြေအနေတွေ ရှုပ်ထွေးလာတယ်\" or \"အားလုံး ဝိုင်းအုံနေတယ်\" without saying WHO does WHAT and WHY. Every segment must name the person or thing acting and the concrete action.\n" +
             "Write SPOKEN Burmese only, never bookish or translated-sounding text: တယ် not သည်, မယ် not မည်, ရဲ့ not ၏, မှာ not တွင်, နဲ့ not နှင့်, ဒါပေမဲ့ not သို့သော်, ပြီးတော့ not ထို့နောက်. Never use သူမ, ၎င်း, ကျွန်ုပ် or သင်; call people by name or a simple role word. Third person storyteller voice: never speak as a character and never translate dialogue line by line. No sound words or fillers (အား, အို, ဟာ, ဟင်, အင်း, Oh, Ah, 啊, 哎); when someone laughs, gasps or screams, say so in words. Never close with …တာ ဖြစ်ပါတယ် or …ကြောင့် ဖြစ်ပါတယ်; end on the verb. Write personal names by their sound in Myanmar letters, never translate a name's meaning; titles and meaningful names become natural Burmese a viewer understands. Myanmar letters only in the text, no Latin or Chinese characters. " +
-            "Bad example style (never write like this): \"သူက ဆုတောင်းလိုက်တယ်\", \"သူက ငွေရသွားတယ်\", \"သူက ပြောလိုက်တယ်\" — too short, choppy, repeated subject.\n"
+            "Bad example style (never write like this): \"သူက ဆုတောင်းလိုက်တယ်\", \"ဇာတ်လမ်းက စတင်လိုက်တယ်\", \"ရုတ်တရက် တစ်ယောက်ယောက်ကို ခေါ်လိုက်သလို ဖြစ်သွားတယ်\" — too short, vague, generic, repeated subject.\n"
         } else {
             "Write natural spoken $outLang like a recap channel retelling the story, as one continuous flowing story with connective clauses and varied sentence endings, not separate sentences read one by one. "
         }
         val lenRule = if (narr == 0) {
             "The narration plays at ${speedText}x speed, so write at most about " +
                 String.format(java.util.Locale.US, "%.0f", 10.0 / speed) +
-                " Burmese characters per second of segment time, including spaces. Use about 80 percent of that allowance so the narration flows without long silent gaps, but never exceed it. Do not write very short text for a long segment."
+                " Burmese characters per second of segment time, including spaces. Use about 85 percent of that allowance so the narration flows without long silent gaps, but never exceed it. A long segment MUST have long text: never write a short generic sentence for a segment of 4 seconds or more; describe the visible action, emotion and reason in one long complete flowing sentence."
         } else {
             "The narration plays at ${speedText}x speed, so the reading time of a segment is its length divided by $speedText. Write only enough $outLang text to be read naturally in that shorter time (" +
                 langRates[langIdx()] + " of actual speech). Shorter is better; a short pause is fine."
@@ -1760,8 +1764,10 @@ Format:
     // ---------- Video-split send (long video -> parts < 5 min, Video+Whisper) ----------
     private fun splitBounds(): List<Pair<Double, Double>> {
         val dur = durMs / 1000.0
-        if (dur <= 290.0) return emptyList()
-        val n = Math.ceil(dur / 290.0).toInt()
+        if (dur <= 300.0) return emptyList()
+        // အပိုင်းအနည်းဆုံး: တစ်ပိုင်း အများဆုံး ၅ မိနစ် (Gemini ကန့်သတ်ချက်)။
+        // ၁၀ မိနစ် = ၂ ပိုင်းပဲ (အများသုံးမယ့် App မို့ Gemini သွားရတာ နည်းရမယ်)။
+        val n = Math.ceil(dur / 300.0).toInt()
         val lineEnds = ArrayList<Double>()
         try {
             val arr = org.json.JSONArray(File(filesDir, "asr_lines.json").readText())
@@ -1774,7 +1780,8 @@ Format:
             var target = dur * i / n
             // cut near a Whisper line end when one is close, so no line is split
             val near = lineEnds.minByOrNull { Math.abs(it - target) }
-            if (near != null && Math.abs(near - target) <= 25.0 && near > prev + 30.0 && near < dur - 30.0) target = near
+            if (near != null && Math.abs(near - target) <= 25.0 && near > prev + 30.0 && near < dur - 30.0 &&
+                near - prev <= 300.0 && dur - near <= 300.0 * (n - i)) target = near
             bounds.add(prev to target)
             prev = target
         }
