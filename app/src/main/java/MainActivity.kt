@@ -90,6 +90,10 @@ class MainActivity : Activity() {
     private var player: MediaPlayer? = null
     private val worker = Executors.newSingleThreadExecutor()
     private var busy = false
+    @Volatile private var voiceGenRunning = false
+    @Volatile private var voiceCancelRequested = false
+    private var stopVoiceBtn: Button? = null
+    private class VoiceCancelled : Exception("voice cancelled")
     private val pickCode = 1001
     private val modelCode = 1002
     private val saveCode = 1003
@@ -667,6 +671,12 @@ Format:
             text = t("ကိုယ့်အသံနဲ့ ဖတ်မယ်", "Read in my voice")
             setOnClickListener { speak() }
         }
+        val stopBtn = Button(this).apply {
+            text = t("အသံထုတ်တာရပ်မယ်", "Stop voice generation")
+            visibility = if (voiceGenRunning) View.VISIBLE else View.GONE
+            setOnClickListener { confirmStopVoice() }
+        }
+        stopVoiceBtn = stopBtn
         // ---------- Nara Mini v1 voices ----------
         val naraLabel = label(t("━━ Nara အသံများ ━━", "━━ Nara voices ━━"))
         val naraCredit = TextView(this).apply {
@@ -840,6 +850,7 @@ Format:
         layout.addView(speedLabel)
         layout.addView(seekRow(speedBar))
         layout.addView(speakBtn)
+        layout.addView(stopBtn)
         layout.addView(mergeBtn)
         layout.addView(Button(this).apply {
             text = t("ဗီဒီယိုသိမ်းမယ်", "Save video")
@@ -1980,6 +1991,60 @@ Format:
         }
     }
 
+    private fun checkVoiceCancel() {
+        if (voiceCancelRequested) throw VoiceCancelled()
+    }
+
+    private fun confirmStopVoice() {
+        if (!voiceGenRunning) return
+        AlertDialog.Builder(this)
+            .setMessage(t("အသံထုတ်တာ ရပ်မလား?", "Stop voice generation?"))
+            .setPositiveButton(t("ရပ်မယ်", "Stop")) { _, _ ->
+                voiceCancelRequested = true
+                F5Engine.cancelled = true
+                NaraEngine.cancelled = true
+                status.text = t("ရပ်နေသည်... လက်ရှိအပိုင်း ပြီးရင် ရပ်ပါမယ်",
+                    "Stopping... will stop after the current part")
+            }
+            .setNegativeButton(t("ဆက်ထုတ်မယ်", "Keep generating"), null)
+            .show()
+    }
+
+    // Voice generation wrapper: shows the stop button while running and
+    // pops up guidance after a user-requested stop.
+    private fun runVoiceJob(startText: String, job: () -> String) {
+        if (busy) return
+        voiceCancelRequested = false
+        F5Engine.cancelled = false
+        NaraEngine.cancelled = false
+        voiceGenRunning = true
+        stopVoiceBtn?.visibility = View.VISIBLE
+        runJob(startText) {
+            try {
+                val result = job()
+                if (voiceCancelRequested) {
+                    try { audioFile().delete() } catch (e: Throwable) { }
+                    runOnUiThread {
+                        guidePopup(t("အသံထုတ်တာ ရပ်လိုက်ပါပြီ၊ အသံပြောင်းပြီး ပြန်ထုတ်ပါ",
+                            "Voice generation stopped. Change the voice and generate again"))
+                    }
+                }
+                result
+            } catch (e: Exception) {
+                if (e !is VoiceCancelled && e !is F5Engine.Cancelled && e !is NaraEngine.Cancelled) throw e
+                try { audioFile().delete() } catch (e2: Throwable) { }
+                runOnUiThread {
+                    guidePopup(t("အသံထုတ်တာ ရပ်လိုက်ပါပြီ၊ အသံပြောင်းပြီး ပြန်ထုတ်ပါ",
+                        "Voice generation stopped. Change the voice and generate again"))
+                }
+                t("အသံထုတ်တာ ရပ်လိုက်ပါပြီ", "Voice generation stopped")
+            } finally {
+                voiceGenRunning = false
+                runOnUiThread { stopVoiceBtn?.visibility = View.GONE }
+            }
+        }
+    }
+
     private fun runJob(startText: String, job: () -> String) {
         if (busy) return
         busy = true
@@ -2492,7 +2557,7 @@ Format:
         val text = if (raw.isEmpty()) langSamples[langIdx()] else textToRead()
         val loc = enLocales[langIdx()]
         val voiceName = prefs.getString("en_voice_$narr", null)
-        runJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
+        runVoiceJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
             val began = System.currentTimeMillis()
             val e = EnglishTts(this, loc, voiceName)
             try {
@@ -2514,6 +2579,7 @@ Format:
                     )
                 }
                 val progress = { i: Int, n: Int ->
+                    checkVoiceCancel()
                     runOnUiThread { status.text = t("အသံထုတ်နေသည်... $i/$n", "Generating voice... $i/$n") }
                 }
                 if (segs != null) {
@@ -2603,7 +2669,7 @@ Format:
         val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text, it.speaker, it.type) }
             ?: listOf(Seg(0.0, 0.0, text))
         NaraEngine.cancelled = false
-        runJob(t(
+        runVoiceJob(t(
             "Nara ${voice.nameMy} အသံ ထုတ်နေသည်...",
             "Generating Nara ${voice.nameEn} voice..."
         )) {
@@ -2612,6 +2678,7 @@ Format:
                 val spans = NaraEngine.synthesizeTimeline(
                     naraDir(voice.id), segs, audioFile(), voiceRate
                 ) { i, n ->
+                    checkVoiceCancel()
                     runOnUiThread {
                         status.text = t(
                             "Nara ${voice.nameMy} အသံ ထုတ်နေသည်... အပိုင်း $i/$n",
@@ -2648,7 +2715,7 @@ Format:
         val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text, it.speaker, it.type) }
             ?: listOf(Seg(0.0, 0.0, text))
         F5Engine.cancelled = false
-        runJob(t("F5 အသံ ထုတ်နေသည်...", "Generating F5 voice...")) {
+        runVoiceJob(t("F5 အသံ ထုတ်နေသည်...", "Generating F5 voice...")) {
             val began = System.currentTimeMillis()
             try {
                 val ref = F5Engine.readRefWav(f5RefFile())
@@ -2658,6 +2725,7 @@ Format:
                     "ref-${f5RefFile().lastModified()}-${f5RefFile().length()}",
                     segs, audioFile()
                 ) { i, n ->
+                    checkVoiceCancel()
                     runOnUiThread {
                         status.text = t(
                             "F5 အသံ ထုတ်နေသည်... အပိုင်း $i/$n (ဖုန်းပူရင် ရပ်ပြီး နောက်မှ ဆက်လုပ်လို့ရပါတယ်)",
@@ -2825,7 +2893,7 @@ Format:
             return
         }
         NaraEngine.cancelled = false
-        runJob(t("Dub အသံ ထုတ်နေသည်...", "Generating dub voices...")) {
+        runVoiceJob(t("Dub အသံ ထုတ်နေသည်...", "Generating dub voices...")) {
             val began = System.currentTimeMillis()
             val rate = 44100
             val spans = ArrayList<Seg>()
@@ -2843,6 +2911,7 @@ Format:
                     }
                 }
                 for ((i, seg) in segs.withIndex()) {
+                    checkVoiceCancel()
                     runOnUiThread {
                         status.text = t(
                             "Dub အသံ ထုတ်နေသည်... အပိုင်း ${i + 1}/${segs.size}",
@@ -2947,11 +3016,12 @@ Format:
         val now = speed
         val voice = voiceSpeed
         val segs = segments()?.map { Seg(it.start / now, it.end / now, it.text, it.speaker, it.type) }
-        runJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
+        runVoiceJob(t("အသံထုတ်နေသည်...", "Generating voice...")) {
             val e = engine ?: TtsEngine(modelDir(), voiceFile()).also { engine = it }
             e.cfg = cfgVal
             val began = System.currentTimeMillis()
             val progress = { i: Int, n: Int ->
+                checkVoiceCancel()
                 runOnUiThread { status.text = t("အသံထုတ်နေသည်... $i/$n", "Generating voice... $i/$n") }
             }
             if (segs != null) {
@@ -4589,6 +4659,8 @@ Format:
                 preview.width, preview.height
             ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
+        vv.scaleX = if (edit.flip) -1f else 1f
+        vv.scaleY = 1f
         vv.visibility = View.VISIBLE
         // Safe here: bringToFront only reorders within the preview FrameLayout,
         // keeping the VideoView on top of the still preview at the same spot.
