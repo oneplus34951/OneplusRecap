@@ -933,7 +933,9 @@ Format:
         root.addView(preview)
         val vv = VideoView(this).apply {
             visibility = View.GONE
-            setBackgroundColor(Color.BLACK)
+            // Surface must composite above the themed background image;
+            // without this the video area stays black while audio plays.
+            setZOrderMediaOverlay(true)
         }
         videoView = vv
         root.addView(
@@ -1544,15 +1546,18 @@ Format:
                     to = i + 1
                 }
             }
-            if (to <= from) {
-                status.text = t("ဒီအပိုင်းမှာ Whisper စာတန်း မရှိပါ ❌", "No Whisper lines in this part ❌")
-                return null
-            }
+            // No dialogue in this part is fine: Gemini narrates the visuals
+            // (Recap) or returns [] (Dub). Do not refuse to send.
+            if (to <= from) { from = 0; to = 0 }
         }
         val lineCount = to - from
-        val lastEnd = if (partMode)
-            minOf(partToSec, arr.getJSONObject(to - 1).getDouble("end")) - partFromSec
-        else arr.getJSONObject(to - 1).getDouble("end")
+        val noLines = partMode && lineCount == 0
+        val partDur = if (partMode) partToSec - partFromSec else 0.0
+        val lastEnd = when {
+            noLines -> partDur
+            partMode -> minOf(partToSec, arr.getJSONObject(to - 1).getDouble("end")) - partFromSec
+            else -> arr.getJSONObject(to - 1).getDouble("end")
+        }
         val origNames = listOf("", "Chinese", "English", "Thai", "Korean", "Hindi", "Tamil", "Bengali", "Japanese", "Cantonese", "Telugu", "Indonesian", "Filipino")
         val origLangLine = if (promptLang in 1 until origNames.size)
             "The original spoken language of the video is mainly " + origNames[promptLang] + " (other languages may appear briefly).\n\n"
@@ -1600,6 +1605,12 @@ Format:
             } else {
                 "Write natural spoken $outLang dialogue in each character's own tone, never word-for-word translation. No sound-word fillers. "
             }
+            if (noLines) {
+                return "You are a dubbing script writer. Watch the attached video carefully. " +
+                    "This part has NO spoken dialogue at all (no speech lines were transcribed). " +
+                    "There is nothing to dub in this part. Output only an empty JSON array: []\n" +
+                    "No explanations, no markdown, no code fences."
+            }
             return "You are a dubbing script writer. " + (if (withVideo) "Watch the attached video carefully. " else "") + "Below are speech lines transcribed from this video by Whisper, each with its REAL start and end time in seconds." + (if (withVideo) " The lines may contain transcription errors; trust the video when they disagree." else " Some words may be transcribed wrong; use the story context to understand them.") + "\n\n" + origLangLine + chunkNote +
                 "Write a $outLang DUB script: every segment is spoken AS the character on screen, in the first person, in their own tone and emotion. This is NOT recap narration: never describe characters from outside (never write things like 'he tells her' or 'in this scene she'), never summarise. Translate what each character actually says, the way a native speaker would say it. $spokenDub\n\n" +
                 "Rules:\n" +
@@ -1640,6 +1651,22 @@ Format:
             "You are a video recap narrator. Watch the attached video carefully. Below are speech lines transcribed from this same video by Whisper, each with its REAL start and end time in seconds. Use what you SEE in the video (actions, emotions, places, objects) together with the speech lines to understand the story deeply and write meaningful, natural narration. The speech lines may contain transcription errors; trust the video when they disagree.\n\n"
         } else {
             "You are a video recap narrator. Below are speech lines transcribed from a video by Whisper, each with its REAL start and end time in seconds.\n\n"
+        }
+        if (noLines) {
+            val partDurText = String.format(java.util.Locale.US, "%.1f", partDur)
+            return "You are a video recap narrator. Watch the attached video carefully. " +
+                "This part has NO spoken dialogue (no speech lines were transcribed), so narrate ONLY what you SEE: " +
+                "the actions, facial expressions, emotions, places and objects, in the order they happen.\n\n" +
+                origLangLine + chunkNote +
+                "Write a $outLang recap narration for this whole part. $style" +
+                "Rules:\n" +
+                "- Cover the WHOLE part from 0.0 to $partDurText seconds with consecutive segments of about 5 to 8 seconds each, no gaps and no overlaps: each segment starts where the previous one ends.\n" +
+                "- Times are RELATIVE to the start of this part video (0.0 is its first frame). No segment may end after $partDurText seconds; the last segment must end at $partDurText.\n" +
+                "- Every segment must be a complete flowing clause naming WHO does WHAT and WHY, continuing the story from the previous part with consistent names. Never generic filler.\n" +
+                "- $lenRule\n" +
+                "- The text of every segment must be in $outLang only.\n" +
+                "- Output only a JSON array. No explanations, no markdown, no code fences.\n\n" +
+                "Format:\n[{\"start\": 0.0, \"end\": 6.0, \"text\": \"$sample\"}]"
         }
         val prompt = intro + origLangLine + chunkNote +
             "Rewrite them as a $outLang recap narration. $style" +
@@ -1729,7 +1756,8 @@ Format:
             return
         }
         val part = try { org.json.JSONArray(txt.substring(a, b + 1)) } catch (e: Exception) { null }
-        if (part == null || part.length() == 0) {
+        // Dub part with no dialogue legitimately returns [] - accept and advance.
+        if (part == null || (part.length() == 0 && !dubMode)) {
             status.text = t("JSON မမှန်ပါ ❌ အဖြေကို သေချာ copy လုပ်ပြီး ပြန်စမ်းပါနော်",
                 "Invalid JSON ❌ Copy the answer carefully and try again")
             return
@@ -1853,7 +1881,8 @@ Format:
             return
         }
         val part = try { org.json.JSONArray(txt.substring(a, b + 1)) } catch (e: Exception) { null }
-        if (part == null || part.length() == 0) {
+        // Dub part with no dialogue legitimately returns [] - accept and advance.
+        if (part == null || (part.length() == 0 && !dubMode)) {
             status.text = t("JSON မမှန်ပါ ❌ အဖြေကို သေချာ copy လုပ်ပြီး ပြန်စမ်းပါနော်",
                 "Invalid JSON ❌ Copy the answer carefully and try again")
             return
@@ -4546,13 +4575,26 @@ Format:
             }
         }
         vv.visibility = View.VISIBLE
+        vv.bringToFront()
+        vv.requestLayout()
         vv.requestFocus()
+        vv.setOnInfoListener { _, what, _ ->
+            if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START &&
+                gen == playGen && playing
+            ) {
+                // First real frame is on screen: only now hide the still preview.
+                preview.visibility = View.GONE
+            }
+            false
+        }
         vv.setOnPreparedListener { mp ->
             if (gen != playGen || !playing) return@setOnPreparedListener
-            preview.visibility = View.GONE
+            // Keep the still preview visible until the first frame renders
+            // (MEDIA_INFO_VIDEO_RENDERING_START); hiding it here left a
+            // black box while the surface was still blank.
             if (narrationPlayer != null) mp.setVolume(0f, 0f) else mp.setVolume(1f, 1f)
-            vv.seekTo(startMs.toInt())
             vv.start()
+            if (startMs > 0) vv.seekTo(startMs.toInt())
             try { narrationPlayer?.start() } catch (e: Throwable) { }
             val tick = object : Runnable {
                 override fun run() {
