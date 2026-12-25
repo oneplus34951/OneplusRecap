@@ -68,6 +68,19 @@ class EditState {
     var mqSpeed = 0.25f // frame widths per second
     var mqDuration = 0f // seconds to show; 0 = whole video
     var mqStart = 0f // start second in the video
+    // story title overlay
+    var titleText = ""
+    var titleSize = 0.06f // fraction of frame width
+    var titlePos = 1 // 0 top-left, 1 top-center, 2 top-right, 3 bottom-left, 4 bottom-center, 5 bottom-right
+    var titleFont = ""
+    var titleTypeface: android.graphics.Typeface? = null
+    var titleColor = Color.WHITE
+    var titleBgColor = Color.BLACK
+    var titleBgAlpha = 0.5f
+    // extra timed captions (စာတန်း ၁/၂/၃)
+    var capTexts = arrayOf("", "", "")
+    var capStarts = FloatArray(3) // start second in the video
+    var capDurations = FloatArray(3) // seconds to show; 0 = always (from start)
     // source rotation metadata (0/90/180/270, clockwise to display);
     // baked into pixels on export so players that ignore rotation
     // metadata still show the video upright
@@ -129,6 +142,10 @@ class EditState {
         e.mqText = mqText; e.mqPos = mqPos; e.mqFont = mqFont; e.mqTypeface = mqTypeface
         e.mqColor = mqColor; e.mqOutlineColor = mqOutlineColor
         e.mqBgColor = mqBgColor; e.mqBgAlpha = mqBgAlpha; e.mqSpeed = mqSpeed; e.mqDuration = mqDuration; e.mqStart = mqStart
+        e.titleText = titleText; e.titleSize = titleSize; e.titlePos = titlePos
+        e.titleFont = titleFont; e.titleTypeface = titleTypeface
+        e.titleColor = titleColor; e.titleBgColor = titleBgColor; e.titleBgAlpha = titleBgAlpha
+        e.capTexts = capTexts.copyOf(); e.capStarts = capStarts.copyOf(); e.capDurations = capDurations.copyOf()
         e.srcRotation = srcRotation
         return e
     }

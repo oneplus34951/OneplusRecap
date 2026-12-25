@@ -340,11 +340,98 @@ object SubRender {
         c.restore()
     }
 
+    /** Story title at one of 6 positions (corners / top-center / bottom-center). */
+    fun drawTitle(c: Canvas, w: Int, h: Int, e: EditState) {
+        val text = e.titleText.trim()
+        if (text.isEmpty() || w <= 0 || h <= 0) return
+        val pos = e.titlePos.coerceIn(0, 5)
+        val align = when (pos % 3) {
+            0 -> Layout.Alignment.ALIGN_NORMAL
+            1 -> Layout.Alignment.ALIGN_CENTER
+            else -> Layout.Alignment.ALIGN_OPPOSITE
+        }
+        val wrapW = (w * if (pos % 3 == 1) 0.92f else 0.64f).toInt().coerceAtLeast(10)
+        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        tp.color = e.titleColor
+        tp.typeface = Typeface.create(e.titleTypeface ?: Typeface.DEFAULT, Typeface.BOLD)
+        tp.textSize = (e.titleSize * w).coerceAtLeast(6f)
+        // shrink until the widest line fits the wrap width (long unbroken words)
+        var layout: StaticLayout
+        var blockW: Float
+        var tries = 0
+        while (true) {
+            layout = StaticLayout.Builder.obtain(text, 0, text.length, tp, wrapW)
+                .setAlignment(align)
+                .build()
+            blockW = 0f
+            for (i in 0 until layout.lineCount) blockW = maxOf(blockW, layout.getLineWidth(i))
+            if (blockW <= wrapW + 1f || tp.textSize <= 6f || tries >= 8) break
+            tp.textSize *= 0.85f
+            tries++
+        }
+        val pad = tp.textSize * 0.32f
+        val rw = minOf(w.toFloat(), blockW + 2 * pad)
+        val rh = layout.height + 2 * pad
+        val margin = minOf(w, h) * 0.025f
+        val left = when (pos % 3) {
+            0 -> margin
+            1 -> (w - rw) / 2f
+            else -> w - margin - rw
+        }.coerceIn(0f, maxOf(0f, w - rw))
+        val top = if (pos < 3) margin else h - margin - rh
+        val topC = top.coerceIn(0f, maxOf(0f, h - rh))
+        if (e.titleBgAlpha > 0.01f) {
+            val bp = Paint(Paint.ANTI_ALIAS_FLAG)
+            bp.color = e.titleBgColor
+            bp.alpha = (e.titleBgAlpha * 255).toInt().coerceIn(0, 255)
+            c.drawRoundRect(RectF(left, topC, left + rw, topC + rh), pad * 0.6f, pad * 0.6f, bp)
+        }
+        val tx = when (pos % 3) {
+            0 -> left + pad
+            1 -> left + rw / 2f - wrapW / 2f
+            else -> left + rw - pad - wrapW
+        }
+        c.save()
+        c.translate(tx, topC + pad)
+        val op = TextPaint(tp)
+        op.style = Paint.Style.STROKE
+        op.strokeWidth = tp.textSize * 0.12f
+        op.strokeJoin = Paint.Join.ROUND
+        op.color = if (e.titleColor == Color.BLACK) Color.WHITE else Color.BLACK
+        StaticLayout.Builder.obtain(text, 0, text.length, op, wrapW)
+            .setAlignment(align)
+            .build()
+            .draw(c)
+        layout.draw(c)
+        c.restore()
+    }
+
+    /** Extra timed captions စာတန်း ၁/၂/၃, stacked above the narration subtitle. */
+    fun drawCaptions(c: Canvas, w: Int, h: Int, st: SubStyle, e: EditState, t: Double, preview: Boolean = false) {
+        var slot = 0
+        for (i in 0 until 3) {
+            val text = e.capTexts.getOrElse(i) { "" }.trim()
+            if (text.isEmpty()) continue
+            if (!preview) {
+                val start = e.capStarts.getOrElse(i) { 0f }.toDouble()
+                val dur = e.capDurations.getOrElse(i) { 0f }.toDouble()
+                if (t < start) continue
+                if (dur > 0.0 && t >= start + dur) continue
+            }
+            val cs = st.copy()
+            cs.cy = (0.74f - slot * 0.10f).coerceAtLeast(0.12f)
+            drawOn(c, w, h, text, cs)
+            slot++
+        }
+    }
+
     fun drawAll(c: Canvas, w: Int, h: Int, text: String?, st: SubStyle, e: EditState, t: Double, animate: Boolean) {
         drawBorder(c, w, h, e, t)
         drawLogo(c, w, h, e)
         drawWatermark(c, w, h, e, t, animate, st.typeface)
         if (text != null) drawOn(c, w, h, text, st)
+        drawCaptions(c, w, h, st, e, t)
+        drawTitle(c, w, h, e)
         drawMarquee(c, w, h, e, t)
         if (e.fxEffect == 8) drawRec(c, w, h, t)
     }
@@ -367,10 +454,12 @@ class SubOverlay(
 ) : BitmapOverlay() {
     private val animated = (edit.wmText.isNotBlank() && edit.wmMode != 0) ||
         (edit.borderStyle != 0 && edit.borderFx != 0) ||
-        edit.mqText.isNotBlank() || edit.fxEffect == 8
+        edit.mqText.isNotBlank() || edit.fxEffect == 8 ||
+        edit.capTexts.any { it.isNotBlank() }
     private val gap: Bitmap =
         if (edit.logo != null || edit.borderStyle != 0 || edit.wmText.isNotBlank() ||
-            edit.mqText.isNotBlank() || edit.fxEffect == 8) {
+            edit.mqText.isNotBlank() || edit.fxEffect == 8 ||
+            edit.titleText.isNotBlank() || edit.capTexts.any { it.isNotBlank() }) {
             SubRender.render(w, h, null, style, edit)
         } else {
             Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
@@ -573,6 +662,8 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         val animated = edit.wmText.isNotBlank() && edit.wmMode != 0 && !dragging
         SubRender.drawWatermark(canvas, width, height, edit, tSec, animated, style.typeface)
         SubRender.drawOn(canvas, width, height, sample, style)
+        SubRender.drawCaptions(canvas, width, height, style, edit, tSec, preview = true)
+        SubRender.drawTitle(canvas, width, height, edit)
         SubRender.drawMarquee(canvas, width, height, edit, tSec, preview = true)
         if (edit.fxEffect == 8) SubRender.drawRec(canvas, width, height, tSec)
         if (animated || (edit.borderStyle != 0 && edit.borderFx != 0) ||

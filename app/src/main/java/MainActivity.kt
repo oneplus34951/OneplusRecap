@@ -71,6 +71,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.VideoView
 import org.json.JSONArray
 import java.io.File
 import java.text.SimpleDateFormat
@@ -136,8 +137,10 @@ class MainActivity : Activity() {
     private var durMs = 0L
     private var curMs = 0L
     private var playing = false
-    private var playStartMs = 0L
-    private var playStartWall = 0L
+    private var videoView: VideoView? = null
+    private var narrationPlayer: MediaPlayer? = null
+    private val playHandler = Handler(Looper.getMainLooper())
+    private var playGen = 0
     private var srcSpans: List<Seg>? = null
     private var sampleText = "@@S@@"
     private var isEn = false
@@ -497,6 +500,7 @@ Format:
     }
 
     private fun buildUi(first: Boolean) {
+        if (playing) finishPlay(curMs, request = false)
         val prevInput = if (::input.isInitialized) input.text.toString() else (prefs.getString("input", "") ?: "")
         val prevVideoInfo = if (::videoInfo.isInitialized) videoInfo.text.toString() else null
         val prevStatus = if (::status.isInitialized) status.text.toString() else null
@@ -850,6 +854,18 @@ Format:
         }
         root.addView(topRow)
         root.addView(preview)
+        val vv = VideoView(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.BLACK)
+        }
+        videoView = vv
+        root.addView(
+            vv,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.28f).toInt()
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        )
         root.addView(targetRow)
         playRowView = buildPlayRow()
         root.addView(playRowView)
@@ -2582,6 +2598,19 @@ Format:
         edit.mqSpeed = p.getFloat("e_mq_speed", 0.25f)
         edit.mqDuration = p.getFloat("e_mq_duration", 0f)
         edit.mqStart = p.getFloat("e_mq_start", 0f)
+        edit.titleText = p.getString("e_title_text", "") ?: ""
+        edit.titleSize = p.getFloat("e_title_size", 0.06f)
+        edit.titlePos = p.getInt("e_title_pos", 1).coerceIn(0, 5)
+        edit.titleFont = p.getString("e_title_font", "") ?: ""
+        edit.titleTypeface = loadFont(edit.titleFont)
+        edit.titleColor = p.getInt("e_title_color", Color.WHITE)
+        edit.titleBgColor = p.getInt("e_title_bg", Color.BLACK)
+        edit.titleBgAlpha = p.getFloat("e_title_bga", 0.5f)
+        for (i in 0 until 3) {
+            edit.capTexts[i] = p.getString("e_cap_text_$i", "") ?: ""
+            edit.capStarts[i] = p.getFloat("e_cap_start_$i", 0f)
+            edit.capDurations[i] = p.getFloat("e_cap_dur_$i", 0f)
+        }
         val lf = File(filesDir, "logo.png")
         if (lf.exists()) edit.logo = BitmapFactory.decodeFile(lf.absolutePath)
     }
@@ -2640,7 +2669,21 @@ Format:
             .putFloat("e_mq_speed", edit.mqSpeed)
             .putFloat("e_mq_duration", edit.mqDuration)
             .putFloat("e_mq_start", edit.mqStart)
+            .putString("e_title_text", edit.titleText)
+            .putFloat("e_title_size", edit.titleSize)
+            .putInt("e_title_pos", edit.titlePos)
+            .putString("e_title_font", edit.titleFont)
+            .putInt("e_title_color", edit.titleColor)
+            .putInt("e_title_bg", edit.titleBgColor)
+            .putFloat("e_title_bga", edit.titleBgAlpha)
             .apply()
+        val capEd = prefs.edit()
+        for (i in 0 until 3) {
+            capEd.putString("e_cap_text_$i", edit.capTexts.getOrElse(i) { "" })
+            capEd.putFloat("e_cap_start_$i", edit.capStarts.getOrElse(i) { 0f })
+            capEd.putFloat("e_cap_dur_$i", edit.capDurations.getOrElse(i) { 0f })
+        }
+        capEd.apply()
     }
 
     private fun loadFont(name: String): Typeface? {
@@ -2781,7 +2824,8 @@ Format:
                 smallBtn("Fairuse", 0xFF8E24AA.toInt()) { scrollToSection(12) },
                 smallBtn("Thumbnail", 0xFF00897B.toInt()) { openThumbPage(true) },
                 smallBtn("Filters", 0xFF039BE5.toInt()) { scrollToSection(13) },
-                smallBtn(t("စာတန်းပြေး", "Scrolling text"), 0xFF6A1B9A.toInt()) { scrollToSection(14) }
+                smallBtn(t("စာတန်းပြေး", "Scrolling text"), 0xFF6A1B9A.toInt()) { scrollToSection(14) },
+                smallBtn("Title", 0xFFEF6C00.toInt()) { scrollToSection(15) }
             )
         )
         targetRow = LinearLayout(this).apply {
@@ -3026,6 +3070,36 @@ Format:
         }
         addSeek(layout, t("စာလုံးအရွယ်", "Text size"), 100, { ((style.sizeFrac - 0.02f) / 0.0008f).toInt() }, { "$it" }) {
             style.sizeFrac = 0.02f + it * 0.0008f
+        }
+
+        // ---------- extra timed captions စာတန်း ၁/၂/၃ ----------
+        layout.addView(label(t("စာတန်း ၁ / ၂ / ၃ (အချိန်ရွေးပြီး ထိုးမယ့် စာတန်းများ)",
+            "Captions 1 / 2 / 3 (timed extra texts)")))
+        val capNums = listOf("၁", "၂", "၃")
+        for (i in 0 until 3) {
+            layout.addView(EditText(this).apply {
+                hint = t("စာတန်း ${capNums[i]} စာသား ရိုက်ပါ", "Type caption ${i + 1} text")
+                setText(edit.capTexts.getOrElse(i) { "" })
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                    override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                    override fun afterTextChanged(s: Editable?) {
+                        edit.capTexts[i] = s?.toString() ?: ""
+                        preview.invalidate()
+                        saveStyle()
+                    }
+                })
+            })
+            addSeek(layout, t("စာတန်း ${capNums[i]} စပြမည့်အချိန်", "Caption ${i + 1} start time"), 12,
+                { (edit.capStarts.getOrElse(i) { 0f } / 5f).toInt() },
+                { "${it * 5} " + t("စက္ကန့်မှ", "sec") }) {
+                edit.capStarts[i] = it * 5f
+            }
+            addSeek(layout, t("စာတန်း ${capNums[i]} ပြမည့်ကြာချိန်", "Caption ${i + 1} duration"), 12,
+                { (edit.capDurations.getOrElse(i) { 0f } / 5f).toInt() },
+                { if (it == 0) t("အမြဲ", "Always") else "${it * 5} " + t("စက္ကန့်", "sec") }) {
+                edit.capDurations[i] = it * 5f
+            }
         }
 
         // ---------- blur ----------
@@ -3441,6 +3515,75 @@ Format:
             edit.mqDuration = it * 5f
         }
 
+        // ---------- story title ----------
+        sectionViews[15] = section(layout, t("ဇာတ်လမ်းခေါင်းစဉ် (Title)", "Story title"))
+        layout.addView(EditText(this).apply {
+            hint = t("ဇာတ်လမ်းခေါင်းစဉ် ရိုက်ပါ", "Type the story title")
+            setText(edit.titleText)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    edit.titleText = s?.toString() ?: ""
+                    preview.invalidate()
+                    saveStyle()
+                }
+            })
+        })
+        addSeek(layout, t("Title စာလုံးအရွယ်", "Title text size"), 100,
+            { ((edit.titleSize - 0.03f) / 0.0009f).toInt() }, { "$it" }) {
+            edit.titleSize = 0.03f + it * 0.0009f
+        }
+        layout.addView(label(t("Title နေရာ", "Title position")))
+        layout.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf(
+                    t("ဘယ်အပေါ်ထောင့်", "Top-left"),
+                    t("အပေါ်အလယ်", "Top-center"),
+                    t("ညာအပေါ်ထောင့်", "Top-right"),
+                    t("ဘယ်အောက်ထောင့်", "Bottom-left"),
+                    t("အလယ်အောက်", "Bottom-center"),
+                    t("ညာအောက်ထောင့်", "Bottom-right")
+                )
+            )
+            setSelection(edit.titlePos.coerceIn(0, 5))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.titlePos = pos
+                    preview.invalidate()
+                    saveStyle()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        layout.addView(label(t("Title ဖောင့်", "Title font")))
+        layout.addView(Spinner(this).apply {
+            val items = listOf(t("ဖုန်းရဲ့ ပုံမှန်ဖောင့်", "Phone default font")) + fontNames
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items)
+            val idx = fontNames.indexOf(edit.titleFont)
+            setSelection(if (idx >= 0) idx + 1 else 0)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    edit.titleFont = if (pos > 0) fontNames[pos - 1] else ""
+                    edit.titleTypeface = loadFont(edit.titleFont)
+                    preview.invalidate()
+                    saveStyle()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        })
+        layout.addView(label(t("Title စာလုံးအရောင်", "Title text colour")))
+        layout.addView(swatchRow(colors10, { edit.titleColor }) { edit.titleColor = it })
+        layout.addView(label(t("Title နောက်ခံအရောင်", "Title background colour")))
+        layout.addView(swatchRow(bgColors, { edit.titleBgColor }) { edit.titleBgColor = it })
+        addSeek(layout, t("Title နောက်ခံ Opacity", "Title background opacity"), 100,
+            { (edit.titleBgAlpha * 100).toInt() }, { "$it%" }) {
+            edit.titleBgAlpha = it / 100f
+        }
+
     }
 
     private fun buildPlayRow(): View {
@@ -3583,39 +3726,140 @@ Format:
     }
 
     private fun onFrame(bmp: Bitmap?, at: Long) {
-        if (videoUri == null) return
+        if (videoUri == null || playing) return
         curMs = at
         if (bmp != null) preview.frame = bmp
         val sec = at / 1000.0
         val hit = loadSrcSpans().firstOrNull { sec >= it.start && sec < it.end }
-        preview.sample = hit?.text ?: if (playing) "" else sampleText
+        preview.sample = hit?.text ?: sampleText
         preview.invalidate()
         timeText.text = fmtMs(at) + "/" + fmtMs(durMs)
-        if (playing) {
-            seekBar.progress = (at / 100).toInt()
-            val next = playStartMs + (SystemClock.elapsedRealtime() - playStartWall)
-            if (next >= durMs) stopPlay() else requestFrame(next)
-        }
     }
 
+    // Normal-speed preview playback with sound, to check audio/video sync.
+    // If narration (voice.wav) exists it plays instead of the original audio.
     private fun startPlay() {
-        if (retriever == null || durMs <= 0) {
+        val uri = videoUri
+        val vv = videoView
+        if (uri == null || durMs <= 0 || vv == null) {
             status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
             return
         }
+        stopPlayer()
+        val startMs = if (curMs >= durMs - 500) 0L else curMs
+        curMs = startMs
         playing = true
         playBtn.text = "⏸"
-        playStartMs = if (curMs >= durMs - 500) 0L else curMs
-        playStartWall = SystemClock.elapsedRealtime()
-        requestFrame(playStartMs)
+        val gen = ++playGen
+        // narration player (optional), prepared + seeked before video starts
+        narrationPlayer = null
+        val af = audioFile()
+        if (af.exists() && af.length() > 0) {
+            try {
+                val np = MediaPlayer()
+                np.setDataSource(af.absolutePath)
+                np.prepare()
+                if (startMs < np.duration) {
+                    np.seekTo(startMs.toInt())
+                    narrationPlayer = np
+                } else {
+                    np.release()
+                }
+            } catch (e: Throwable) {
+                narrationPlayer = null
+            }
+        }
+        if (preview.height > 0) {
+            val lp = vv.layoutParams as? LinearLayout.LayoutParams
+            if (lp != null) {
+                lp.height = preview.height
+                vv.layoutParams = lp
+            }
+        }
+        preview.visibility = View.GONE
+        vv.visibility = View.VISIBLE
+        vv.setOnPreparedListener { mp ->
+            if (gen != playGen || !playing) return@setOnPreparedListener
+            if (narrationPlayer != null) mp.setVolume(0f, 0f)
+            vv.seekTo(startMs.toInt())
+            vv.start()
+            try { narrationPlayer?.start() } catch (e: Throwable) { }
+            val tick = object : Runnable {
+                override fun run() {
+                    if (gen != playGen || !playing) return
+                    val pos = try { vv.currentPosition.toLong() } catch (e: Throwable) { curMs }
+                    curMs = pos
+                    seekBar.progress = (pos / 100).toInt().coerceIn(0, seekBar.max)
+                    timeText.text = fmtMs(pos) + "/" + fmtMs(durMs)
+                    val np = narrationPlayer
+                    if (np != null) {
+                        try {
+                            if (pos < np.duration - 500 &&
+                                kotlin.math.abs(np.currentPosition - pos) > 800
+                            ) {
+                                np.seekTo(pos.toInt())
+                            }
+                        } catch (e: Throwable) { }
+                    }
+                    playHandler.postDelayed(this, 200)
+                }
+            }
+            playHandler.post(tick)
+        }
+        vv.setOnCompletionListener {
+            if (gen == playGen && playing) finishPlay(durMs)
+        }
+        vv.setOnErrorListener { _, _, _ ->
+            if (gen == playGen && playing) {
+                status.text = t("ဗီဒီယို ဖွင့်မရပါ ❌", "Can't play the video ❌")
+                finishPlay(curMs)
+            }
+            true
+        }
+        try {
+            vv.setVideoURI(uri)
+        } catch (e: Throwable) {
+            status.text = t("ဗီဒီယို ဖွင့်မရပါ ❌ ${e.message}", "Can't play the video ❌ ${e.message}")
+            finishPlay(startMs)
+        }
+    }
+
+    private fun finishPlay(pos: Long, request: Boolean = true) {
+        playGen++
+        playHandler.removeCallbacksAndMessages(null)
+        playing = false
+        try { narrationPlayer?.stop() } catch (e: Throwable) { }
+        try { narrationPlayer?.release() } catch (e: Throwable) { }
+        narrationPlayer = null
+        val vv = videoView
+        try { vv?.stopPlayback() } catch (e: Throwable) { }
+        vv?.visibility = View.GONE
+        if (::preview.isInitialized) preview.visibility = View.VISIBLE
+        if (::playBtn.isInitialized) playBtn.text = "▶"
+        curMs = pos.coerceIn(0L, maxOf(0L, durMs))
+        if (::seekBar.isInitialized) {
+            seekBar.progress = (curMs / 100).toInt().coerceIn(0, seekBar.max)
+        }
+        if (::timeText.isInitialized) timeText.text = fmtMs(curMs) + "/" + fmtMs(durMs)
+        if (::preview.isInitialized) {
+            preview.sample = loadSrcSpans()
+                .firstOrNull { curMs / 1000.0 >= it.start && curMs / 1000.0 < it.end }?.text
+                ?: sampleText
+            preview.invalidate()
+        }
+        if (request && videoUri != null) {
+            requestFrame(minOf(curMs, maxOf(0L, durMs - 100)))
+        }
     }
 
     private fun stopPlay() {
         if (!playing) return
-        playing = false
-        playBtn.text = "▶"
-        preview.sample = loadSrcSpans().firstOrNull { curMs / 1000.0 >= it.start && curMs / 1000.0 < it.end }?.text ?: sampleText
-        preview.invalidate()
+        val pos = try {
+            videoView?.currentPosition?.toLong() ?: curMs
+        } catch (e: Throwable) {
+            curMs
+        }
+        finishPlay(pos)
     }
 
     private fun burnVideo() {
@@ -3925,6 +4169,7 @@ Format:
     }
 
     private fun openThumbPage(open: Boolean) {
+        if (open && playing) stopPlay()
         thumbPageOpen = open
         applyThumbPage()
     }
@@ -4963,7 +5208,11 @@ Format:
     }
 
     override fun onDestroy() {
-
+        playGen++
+        playHandler.removeCallbacksAndMessages(null)
+        try { narrationPlayer?.release() } catch (e: Throwable) { }
+        narrationPlayer = null
+        try { videoView?.stopPlayback() } catch (e: Throwable) { }
         try { recorder?.stop() } catch (e: Throwable) { }
         recorder = null
         player?.release()
