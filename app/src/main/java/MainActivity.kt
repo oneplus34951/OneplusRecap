@@ -1143,8 +1143,8 @@ Format:
     }
 
     // မူရင်းဗီဒီယိုက 100 MB ကျော်လို့ Gemini ကို တိုက်ရိုက်ပို့မရတဲ့အခါ:
-    // တိုတဲ့ဘက်ကို 480 အထိ လျှော့ပြီး bitrate ကိုလည်း ကြာချိန်အလိုက် ချိန်ကာ
-    // ဖိုင်အရွယ်ကို ~45 MB အောက်မှာ ထားသည်။ ပြီးရင် Gallery ထဲ Auto Save လုပ်ပြီး
+    // ကြာချိန်အလိုက် bitrate/resolution ချိန်ပြီး (အသံ 96 kbps မချုံ့) ဖိုင်ကို
+    // ~85 MB အောက်မှာ ထားသည်။ 90 MB ကျော်နေသေးရင် ထပ်ချုံ့ပြီး ပြန် encode သည်။ ပြီးရင် Gallery ထဲ Auto Save လုပ်ပြီး
     // အဲဒီ Gallery ဖိုင်ကိုပဲ Prompt နဲ့အတူ Gemini app ဆီ တိုက်ရိုက်ပို့သည်။
     // တိုက်ရိုက်ပို့မရရင်လည်း Gallery (Movies/CineCut) ကနေ ရွေးပို့နိုင်သည်။
     private fun shareVideoToGemini(promptOverride: String? = null) {
@@ -1170,15 +1170,57 @@ Format:
         // ဗီဒီယိုကိုယ်တိုင် ပို့တာမို့ audio-only prompt မဟုတ်ဘဲ ပုံမှန် video prompt ကို သုံးသည်
         val promptText = promptOverride ?: buildGeminiPrompt(promptLang, false)
         clipboardSet(promptText)
-        val scale = minOf(1.0, 480.0 / minOf(vidW, vidH))
+        // ကြာချိန်: durMs မရသေးရင် metadata ကနေ တိုက်ရိုက်ဖတ်သည်။
+        // လုံးဝမရရင် ရှည်တယ်လို့ ယူဆပြီး သေးသေးချုံ့သည် (Gemini လက်ခံဖို့ အဓိက)။
+        var durSec = durMs / 1000.0
+        if (durSec <= 0) {
+            try {
+                val r = MediaMetadataRetriever()
+                r.setDataSource(this, video)
+                durSec = (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
+                r.release()
+            } catch (e: Throwable) {
+            }
+        }
+        if (durSec <= 0) durSec = 600.0
+        // ပစ်မှတ် ~85 MB (Gemini ကန့်သတ်ချက် 100 MB အောက် လုံခြုံသောအကွာ)။
+        // အသံကို 96 kbps AAC အတိုင်း မချုံ့ဘဲ ထားသည် (စကားသံ ပီသဖို့၊ Whisper က
+        // အချိန်/စာသားကို မူရင်းအရည်အသွေးနဲ့ ထုတ်ထားပြီးသား၊ Gemini က မြင်ကွင်းကြည့်ဖို့ အဓိက)။
+        // ရုပ်ပိုင်းကိုပဲ ကြာချိန်အလိုက် ချုံ့သည်။ ဥပမာ ၁၀ မိနစ်: ရုပ် ~1.0 Mbps + အသံ 96 kbps။
+        val videoBitrate = ((85_000_000.0 * 8 / durSec) - 96_000).toInt().coerceIn(300_000, 2_500_000)
+        // bitrate အလိုက် resolution အဆင့် (တိုတဲ့ဘက်၊ မူရင်းထက် မကြီးစေရ)
+        val shortSide = when {
+            videoBitrate >= 1_800_000 -> 480
+            videoBitrate >= 900_000 -> 360
+            videoBitrate >= 550_000 -> 320
+            else -> 270
+        }
+        geminiEncodeAttempt(video, promptText, promptOverride, durSec, videoBitrate, shortSide, 0)
+    }
+
+    // Gemini အတွက် တစ်ကြိမ် encode လုပ်သည်။ ထွက်လာတဲ့ဖိုင် 90 MB ကျော်နေသေးရင်
+    // bitrate/resolution ထပ်လျှော့ပြီး အလိုအလျောက် ပြန် encode သည် (အများဆုံး ၃ ကြိမ်)။
+    private fun geminiEncodeAttempt(
+        video: Uri,
+        promptText: String,
+        promptOverride: String?,
+        durSec: Double,
+        videoBitrate: Int,
+        shortSide: Int,
+        attempt: Int
+    ) {
+        val scale = minOf(1.0, shortSide.toDouble() / minOf(vidW, vidH))
         val outW = maxOf(2, (vidW * scale).toInt() / 2 * 2)
         val outH = maxOf(2, (vidH * scale).toInt() / 2 * 2)
-        val durSec = maxOf(durMs / 1000.0, 1.0)
-        // ~45 MB ပစ်မှတ်၊ အသံ 96 kbps နှုတ်ပြီး video bitrate ကို 0.5–2.5 Mbps အတွင်း ထားသည်
-        val videoBitrate = ((45_000_000.0 * 8 / durSec) - 96_000).toInt().coerceIn(500_000, 2_500_000)
+        val estMb = (videoBitrate + 96_000) * durSec / 8 / 1024 / 1024
+        // CBR မဖြစ်မနေ: VBR ဆိုရင် encoder က ပစ်မှတ် bitrate ကို အများကြီး ကျော်သွားပြီး
+        // ၁၀ မိနစ်စာမှာ 100 MB ကျော်သွားခဲ့သည်။
         val encoderFactory = DefaultEncoderFactory.Builder(this)
             .setRequestedVideoEncoderSettings(
-                VideoEncoderSettings.Builder().setBitrate(videoBitrate).build()
+                VideoEncoderSettings.Builder()
+                    .setBitrate(videoBitrate)
+                    .setBitrateMode(VideoEncoderSettings.BITRATE_MODE_CBR)
+                    .build()
             )
             .setRequestedAudioEncoderSettings(
                 AudioEncoderSettings.Builder().setBitrate(96_000).build()
@@ -1200,8 +1242,8 @@ Format:
         busy = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         status.text = t(
-            "Gemini အတွက် ဗီဒီယို လျှော့နေသည် (${outW}x${outH})... 0%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)",
-            "Reducing video for Gemini (${outW}x${outH})... 0%\n(Keep the phone screen on)"
+            "Gemini အတွက် ဗီဒီယို လျှော့နေသည် (${outW}x${outH}, ~${String.format(Locale.US, "%.0f", estMb)} MB ခန့်)... 0%\n(ဖုန်း screen ကို ဖွင့်ထားပါ)",
+            "Reducing video for Gemini (${outW}x${outH}, ~${String.format(Locale.US, "%.0f", estMb)} MB)... 0%\n(Keep the phone screen on)"
         )
         try {
             runTransformer(
@@ -1209,6 +1251,22 @@ Format:
                 { it.start(item, tmp.absolutePath) },
                 encoderFactory
             ) {
+                    val outBytes = tmp.length()
+                    if (outBytes > 90_000_000 && attempt < 2) {
+                        val ratio = 75_000_000.0 / outBytes
+                        val nextBitrate = maxOf(250_000, (videoBitrate * ratio).toInt())
+                        val nextShort = when {
+                            shortSide > 360 -> 360
+                            shortSide > 270 -> 270
+                            else -> 216
+                        }
+                        status.text = t(
+                            "ဖိုင်က ${String.format(Locale.US, "%.1f", outBytes / 1024.0 / 1024.0)} MB ရှိနေသေးလို့ ထပ်ချုံ့ပြီး ပြန်လုပ်နေသည်...",
+                            "File is still ${String.format(Locale.US, "%.1f", outBytes / 1024.0 / 1024.0)} MB, compressing more and retrying..."
+                        )
+                        geminiEncodeAttempt(video, promptText, promptOverride, durSec, nextBitrate, nextShort, attempt + 1)
+                        return@runTransformer
+                    }
                     status.text = t("Gallery ထဲ သိမ်းနေသည်...", "Saving to Gallery...")
                     worker.execute {
                         try {
@@ -3837,9 +3895,12 @@ Format:
                 }
             })
         })
+        // အနည်းဆုံး အရွယ်ကို အရင်ထက် တစ်ဝက် (0.03 -> 0.015) လျှော့ထားသည်။
+        // titleSize က frame အကျယ်ရဲ့ အချိုးအစား တန်ဖိုးကိုယ်တိုင် သိမ်းတာမို့
+        // သိမ်းထားပြီးသား အရွယ်က မပြောင်းဘဲ seek နေရာပဲ ရွေ့သွားမည်။
         addSeek(layout, t("Title စာလုံးအရွယ်", "Title text size"), 100,
-            { ((edit.titleSize - 0.03f) / 0.0009f).toInt() }, { "$it" }) {
-            edit.titleSize = 0.03f + it * 0.0009f
+            { ((edit.titleSize - 0.015f) / 0.0009f).toInt() }, { "$it" }) {
+            edit.titleSize = 0.015f + it * 0.0009f
         }
         layout.addView(label(t("Title နေရာ", "Title position")))
         layout.addView(Spinner(this).apply {
