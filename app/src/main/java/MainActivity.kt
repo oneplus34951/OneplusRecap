@@ -930,7 +930,16 @@ Format:
             })
         }
         root.addView(topRow)
-        root.addView(preview)
+        // Preview still image and playback VideoView share ONE FrameLayout
+        // at the top, VideoView overlaying the preview exactly. (As separate
+        // LinearLayout children, bringToFront() moved the VideoView to the
+        // end of the root, so playback appeared at the bottom of the screen.)
+        val previewBox = FrameLayout(this)
+        preview.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        previewBox.addView(preview)
         val vv = VideoView(this).apply {
             visibility = View.GONE
             // Surface must composite above the themed background image;
@@ -938,12 +947,19 @@ Format:
             setZOrderMediaOverlay(true)
         }
         videoView = vv
-        root.addView(
+        previewBox.addView(
             vv,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        )
+        root.addView(
+            previewBox,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (resources.displayMetrics.heightPixels * 0.28f).toInt()
-            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         )
         root.addView(targetRow)
         playRowView = buildPlayRow()
@@ -4567,14 +4583,15 @@ Format:
                 narrationPlayer = null
             }
         }
-        if (preview.height > 0) {
-            val lp = vv.layoutParams as? LinearLayout.LayoutParams
-            if (lp != null) {
-                lp.height = preview.height
-                vv.layoutParams = lp
-            }
+        // Match the still preview's exact size inside the shared FrameLayout.
+        if (preview.width > 0 && preview.height > 0) {
+            vv.layoutParams = FrameLayout.LayoutParams(
+                preview.width, preview.height
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
         vv.visibility = View.VISIBLE
+        // Safe here: bringToFront only reorders within the preview FrameLayout,
+        // keeping the VideoView on top of the still preview at the same spot.
         vv.bringToFront()
         vv.requestLayout()
         vv.requestFocus()
@@ -4582,8 +4599,10 @@ Format:
             if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START &&
                 gen == playGen && playing
             ) {
-                // First real frame is on screen: only now hide the still preview.
-                preview.visibility = View.GONE
+                // First real frame is on screen: only now hide the still
+                // preview. INVISIBLE (not GONE) keeps the FrameLayout sized
+                // to the preview so the VideoView does not collapse/shift.
+                preview.visibility = View.INVISIBLE
             }
             false
         }
