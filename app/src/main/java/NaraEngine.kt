@@ -186,10 +186,16 @@ object NaraEngine {
                         if (slot > 0) slot * 0.95 else null,
                         voiceSpeed
                     )
-                    val begin = max((seg.start * RATE).toLong(), written)
-                    silence(begin - written)
+                    // Exact segment start; overflow is fitted inside this
+                    // segment's slot, never pushing the next segment late.
+                    val limitSec = if (i + 1 < segs.size) segs[i + 1].start - seg.start
+                        else seg.end - seg.start
+                    val fitted = TimelineFit.fit(samples, (limitSec * RATE).toInt(), RATE)
+                    val begin = (seg.start * RATE).toLong()
+                    f.seek(44 + written * 2)
+                    if (begin > written) silence(begin - written) else f.seek(44 + begin * 2)
                     written = begin
-                    pcm(samples)
+                    pcm(fitted)
                     spans.add(Seg(begin.toDouble() / RATE, written.toDouble() / RATE, seg.text))
                 }
                 val endSample = (segs.last().end * RATE).toLong()

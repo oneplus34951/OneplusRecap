@@ -17,6 +17,66 @@ import kotlin.math.exp
 class Seg(val start: Double, val end: Double, val text: String, val speaker: Int = 0, val type: String = "")
 
 /**
+ * Per-segment timeline fitting: narration must start exactly at its
+ * segment start and must never push the next segment late (scene sync
+ * beats completeness). Leading/trailing silence is trimmed, speech that
+ * overflows its slot is sped up (OLA time-stretch, pitch kept) by at
+ * most 1.25x, and anything still too long is trimmed with a short fade.
+ */
+object TimelineFit {
+    fun fit(samples: FloatArray, limitSamples: Int, rate: Int): FloatArray {
+        if (samples.isEmpty() || limitSamples <= 0) return FloatArray(0)
+        var a = 0
+        var b = samples.size
+        val thresh = 0.01f
+        while (a < b && kotlin.math.abs(samples[a]) < thresh) a++
+        while (b > a && kotlin.math.abs(samples[b - 1]) < thresh) b--
+        // keep a tiny breath of silence at both ends
+        a = maxOf(0, a - rate / 100)
+        b = minOf(samples.size, b + rate / 50)
+        var out = samples.copyOfRange(a, b)
+        if (out.size <= limitSamples) return out
+        val factor = minOf(out.size.toDouble() / limitSamples, 1.25)
+        if (factor > 1.01) out = stretch(out, factor)
+        if (out.size > limitSamples) {
+            out = out.copyOf(limitSamples)
+            val fade = minOf(limitSamples, rate / 33)
+            for (i in 0 until fade) {
+                val k = limitSamples - fade + i
+                out[k] = out[k] * (1f - i.toFloat() / fade)
+            }
+        }
+        return out
+    }
+
+    // Overlap-add time stretch: factor > 1 makes speech faster, pitch kept.
+    private fun stretch(x: FloatArray, factor: Double): FloatArray {
+        val win = 1024
+        val hopOut = 256
+        val hopIn = hopOut * factor
+        val outLen = (x.size / factor).toInt()
+        if (outLen <= win) return x
+        val out = FloatArray(outLen + win)
+        val norm = FloatArray(outLen + win)
+        var inPos = 0.0
+        var outPos = 0
+        while (outPos + win < out.size && inPos + win < x.size) {
+            val ip = inPos.toInt()
+            for (i in 0 until win) {
+                val w = (0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * i / (win - 1))).toFloat()
+                out[outPos + i] += x[ip + i] * w
+                norm[outPos + i] += w
+            }
+            inPos += hopIn
+            outPos += hopOut
+        }
+        val res = FloatArray(minOf(outLen, outPos + win))
+        for (i in res.indices) res[i] = if (norm[i] > 0.001f) out[i] / norm[i] else 0f
+        return res
+    }
+}
+
+/**
  * Myanmar TTS engine.
  *
  * The downloadable model pack ([modelDir]) and the user's cloned voice
@@ -300,11 +360,20 @@ class TtsEngine(private val modelDir: File, private val voiceFile: File) {
                 } else {
                     (slot.toDouble() / natural).coerceIn(0.4, 1.45)
                 }
-                val audio = plans.map { render(it, scale) }
-                val begin = maxOf((s.start * RATE).toLong(), written)
-                silence(begin - written)
+                val partsAudio = plans.map { render(it, scale) }
+                val joined = FloatArray(partsAudio.sumOf { it.size })
+                var jp = 0
+                for (part in partsAudio) {
+                    part.copyInto(joined, jp); jp += part.size
+                }
+                val limitSec = if (i + 1 < segs.size) segs[i + 1].start - s.start
+                    else s.end - s.start
+                val fitted = TimelineFit.fit(joined.copyOf(jp), (limitSec * RATE).toInt(), RATE)
+                val begin = (s.start * RATE).toLong()
+                f.seek(44 + written * 2)
+                if (begin > written) silence(begin - written) else f.seek(44 + begin * 2)
                 written = begin
-                audio.forEach { pcm(it) }
+                pcm(fitted)
                 spans.add(Seg(begin.toDouble() / RATE, written.toDouble() / RATE, s.text))
             }
             val endSample = (segs.last().end * RATE).toLong()

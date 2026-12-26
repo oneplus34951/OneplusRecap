@@ -245,11 +245,15 @@ class EnglishTts(context: Context, private val locale: Locale, voiceName: String
                         .coerceAtLeast(typeRate / 1.35f)
                     audio = speak(s.text, slower, pitch)
                 }
-                val begin = maxOf((s.start * rate).toLong(), written)
-                silence(begin - written)
+                val limitSec = if (i + 1 < segs.size) segs[i + 1].start - s.start
+                    else s.end - s.start
+                val fitted = TimelineFit.fit(audio, (limitSec * rate).toInt(), rate)
+                val begin = (s.start * rate).toLong()
+                f.seek(44 + written * 2)
+                if (begin > written) silence(begin - written) else f.seek(44 + begin * 2)
                 written = begin
-                f.write(toPcm(audio))
-                written += audio.size
+                f.write(toPcm(fitted))
+                written += fitted.size
                 spans.add(Seg(begin.toDouble() / rate, written.toDouble() / rate, s.text))
             }
             val endSample = (segs.last().end * rate).toLong()

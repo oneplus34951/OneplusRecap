@@ -202,7 +202,7 @@ object F5Engine {
                 var curSlot = 0.0
                 for (seg in segs) {
                     val slot = maxOf(seg.end - seg.start, 0.0)
-                    if (cur.isNotEmpty() && (curSlot + slot > 20.0 || seg.start - cur.last().end > 1.5)) {
+                    if (cur.isNotEmpty() && (curSlot + slot > 12.0 || cur.size >= 3 || seg.start - cur.last().end > 1.5)) {
                         chunks.add(cur); cur = ArrayList(); curSlot = 0.0
                     }
                     cur.add(seg); curSlot += slot
@@ -229,17 +229,45 @@ object F5Engine {
                         writeWav(cacheFile, generated)
                         generated
                     }
-                    val begin = maxOf((chunk.first().start * RATE).toLong(), written)
-                    silence(begin - written)
-                    written = begin
-                    pcm(samples)
-                    var acc = 0.0
-                    for (seg in chunk) {
-                        val frac = if (slot > 0) maxOf(seg.end - seg.start, 0.0) / slot else 1.0 / chunk.size
-                        val s0 = begin + (acc * samples.size).toLong()
-                        acc += frac
-                        val s1 = begin + (acc * samples.size).toLong()
-                        spans.add(Seg(s0.toDouble() / RATE, s1.toDouble() / RATE, seg.text))
+                    // Split the chunk audio back into its segments (by text
+                    // length, snapped to the quietest nearby point) and
+                    // place each at its EXACT segment start, fitted inside
+                    // its slot so no segment pushes the next one late.
+                    val totalChars = chunk.sumOf { maxOf(it.text.trim().length, 1) }.toDouble()
+                    var cut = 0
+                    var accChars = 0.0
+                    for ((ci, seg) in chunk.withIndex()) {
+                        accChars += maxOf(seg.text.trim().length, 1)
+                        val pieceEnd = if (ci == chunk.size - 1) samples.size else {
+                            val ideal = (samples.size * accChars / totalChars).toInt()
+                                .coerceIn(cut, samples.size)
+                            // snap to quietest 20ms window within +/-0.4s
+                            var best = ideal
+                            var bestEnergy = Double.MAX_VALUE
+                            val win = RATE / 50
+                            var probe = maxOf(cut, ideal - RATE * 2 / 5)
+                            val probeEnd = minOf(samples.size - win, ideal + RATE * 2 / 5)
+                            while (probe <= probeEnd) {
+                                var e = 0.0
+                                var k = probe
+                                while (k < probe + win) { e += kotlin.math.abs(samples[k]); k += 24 }
+                                if (e < bestEnergy) { bestEnergy = e; best = probe + win / 2 }
+                                probe += RATE / 100
+                            }
+                            best.coerceIn(cut, samples.size)
+                        }
+                        val piece = samples.copyOfRange(cut, pieceEnd)
+                        cut = pieceEnd
+                        val segIdx = doneSegs - chunk.size + ci
+                        val limitSec = if (segIdx + 1 < segs.size) segs[segIdx + 1].start - seg.start
+                            else seg.end - seg.start
+                        val fitted = TimelineFit.fit(piece, (limitSec * RATE).toInt(), RATE)
+                        val begin = (seg.start * RATE).toLong()
+                        f.seek(44 + written * 2)
+                        if (begin > written) silence(begin - written) else f.seek(44 + begin * 2)
+                        written = begin
+                        pcm(fitted)
+                        spans.add(Seg(begin.toDouble() / RATE, written.toDouble() / RATE, seg.text))
                     }
                 }
                 val endSample = (segs.last().end * RATE).toLong()
