@@ -73,7 +73,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.VideoView
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.view.Surface
+import android.view.TextureView
 import org.json.JSONArray
 import java.io.File
 import java.text.SimpleDateFormat
@@ -143,7 +146,9 @@ class MainActivity : Activity() {
     private var durMs = 0L
     private var curMs = 0L
     private var playing = false
-    private var videoView: VideoView? = null
+    private var playTexture: TextureView? = null
+    private var playPlayer: MediaPlayer? = null
+    private var playSurface: Surface? = null
     private var narrationPlayer: MediaPlayer? = null
     private val playHandler = Handler(Looper.getMainLooper())
     private var playGen = 0
@@ -337,7 +342,9 @@ class MainActivity : Activity() {
         } else {
             "Write a Burmese video-recap narration of the whole video, in natural spoken Burmese that sounds good when read aloud, like a recap channel retelling the story. " +
                 "The segments together must read as ONE continuous flowing story, not as separate standalone sentences read one by one. Link events with connective clauses such as \"…မြင်လိုက်တဲ့အခါ…\", \"…ကြားလိုက်ရတဲ့အချိန်မှာ…\", \"…ပြီးတဲ့နောက်မှာတော့…\", \"ဒါကြောင့်မို့လို့…\", \"ဒါပေမဲ့…\" and \"အဲဒီနောက်မှာတော့…\", for example \"သူခိုးက ခေါင်မိုးပေါ် ရောက်နေတာကို နဂါးလေး မြင်လိုက်တဲ့အခါ တက်ရောက်ဖမ်းဆီးလိုက်တယ်\". " +
-                "Vary the sentence endings like a real recap narrator: mix \"လိုက်တယ်\", \"သွားတယ်\", \"ခဲ့တယ်\", \"နေတယ်\", \"လိုက်တော့တယ်\" and \"သွားတော့တယ်\". Do NOT end every segment with \"ပါတယ်\" (for example not \"ပြောလိုက်ပါတယ်\", \"ကျသွားပါတယ်\", \"ဖမ်းလိုက်ပါတယ်\" again and again); use \"ပါတယ်\" only occasionally. " +
+                "ENDING RULE (very important): NEVER end two segments in a row with the same ending, and never let the whole narration end in only \"လိုက်တယ်\", \"ပါတယ်\" and \"တော့တယ်\" — that sounds like reading sentences aloud. " +
+                "Rotate natural spoken endings and shapes: \"…လေ\", \"…ပေါ့\", \"…ရော\", \"…တော့\", \"…မှာပေါ့\", \"…ပြီလေ\", a short question (\"ဘာဖြစ်သွားမယ်ထင်လဲ?\"), an exclamation, or quoted speech (\"\u201cမလုပ်ပါနဲ့\u201d လို့ အော်တားနေတာပေါ့\"). " +
+                "Mix sentence lengths: a short punchy segment, then a longer flowing one. Before answering, read your segment endings in order; if any ending repeats back-to-back, rewrite that segment. " +
                 "Do not use the same connector in every segment, and do not add connectors just to fill time. Do not translate word for word. Keep names of people and places consistent. Describe the visible actions, emotions, places and objects in detail; never write generic filler like \"ဇာတ်လမ်းက စတင်လိုက်တယ်\" or \"နောက်ခံတေးဂီတသံနဲ့အတူ\" without saying who does what and why. Good style: \"တံငါသည်လေးက ရှင်းစမ်းမှာ ငါးတစ်ကောင် ဖမ်းမိလို့ ချက်စားဖို့ ပြင်လိုက်ပါတယ်\" — a long complete sentence with cause, action and result."
         }
         // အသံထုတ်ချိန်မှာ segment အချိန်ကို speed နဲ့ စားထားလို့ (ဥပမာ speed 1.5 ဆို
@@ -359,8 +366,8 @@ class MainActivity : Activity() {
                 String.format(java.util.Locale.US, "%.0f", 10.0 / speed) +
                 " Burmese characters per second of segment time (for example, a 6-second segment: at most about " +
                 Math.round(60.0 / speed) + " characters including spaces). " +
-                "Use about 85 percent of that allowance with real story detail (visible action, emotion, reason), never generic filler. " +
-                "Long complete flowing sentences are better than short choppy ones, but never exceed the allowance."
+                "Use about 65 to 80 percent of that allowance with real story detail (visible action, emotion, reason), never generic filler. " +
+                "SHORTER IS FINE and the story may compress or skip minor beats: narration that matches the picture matters more than covering every detail. Never exceed the allowance; text that is too long makes the voice run into the next scene."
         }
         val durSec = durMs / 1000.0
         val durLine = if (durMs > 0) {
@@ -941,23 +948,24 @@ Format:
             })
         }
         root.addView(topRow)
-        // Preview still image and playback VideoView share ONE FrameLayout
-        // at the top, VideoView overlaying the preview exactly. (As separate
-        // LinearLayout children, bringToFront() moved the VideoView to the
-        // end of the root, so playback appeared at the bottom of the screen.)
+        // Preview still image and playback TextureView share ONE FrameLayout
+        // at the top, the TextureView overlaying the preview exactly. (As
+        // separate LinearLayout children, bringToFront() moved playback to
+        // the end of the root, so it appeared at the bottom of the screen.)
+        // TextureView, NOT VideoView/SurfaceView: a SurfaceView's video
+        // surface ignores view transforms, so scaleX=-1 never mirrored the
+        // picture (flip ON still played upright). TextureView content is a
+        // normal texture, so the mirror in applyPlayTransform() works.
         val previewBox = FrameLayout(this)
         preview.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT
         ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         previewBox.addView(preview)
-        val vv = VideoView(this).apply {
+        val vv = TextureView(this).apply {
             visibility = View.GONE
-            // Surface must composite above the themed background image;
-            // without this the video area stays black while audio plays.
-            setZOrderMediaOverlay(true)
         }
-        videoView = vv
+        playTexture = vv
         previewBox.addView(
             vv,
             FrameLayout.LayoutParams(
@@ -1657,7 +1665,7 @@ Format:
         }
 
         val style = if (narr == 0) {
-            "Write natural spoken Burmese like a popular recap channel narrator retelling the story to viewers who cannot see the original dialogue. The segments together must read as ONE continuous flowing story, not separate sentences read one by one. Link events with connective clauses such as \"…မြင်လိုက်တဲ့အခါ…\", \"…ကြားလိုက်ရတဲ့အချိန်မှာ…\", \"…ပြီးတဲ့နောက်မှာတော့…\", \"ဒါပေမဲ့…\" and \"အဲဒီနောက်မှာတော့…\". Vary the endings: mix \"လိုက်တယ်\", \"သွားတယ်\", \"ခဲ့တယ်\", \"နေတယ်\", \"လိုက်တော့တယ်\". Do NOT end every segment with \"ပါတယ်\"; use it only occasionally. Do not repeat the subject (\"သူက\", \"သူမက\") at the start of every segment; once a character is introduced, continue with the action, and vary how each segment begins. Add the emotion and small story details that the lines imply (surprise, gratitude, fear, joy) so it sounds like storytelling, not a summary list.\n" +
+            "Write natural spoken Burmese like a popular recap channel narrator retelling the story to viewers who cannot see the original dialogue. The segments together must read as ONE continuous flowing story, not separate sentences read one by one. Link events with connective clauses such as \"…မြင်လိုက်တဲ့အခါ…\", \"…ကြားလိုက်ရတဲ့အချိန်မှာ…\", \"…ပြီးတဲ့နောက်မှာတော့…\", \"ဒါပေမဲ့…\" and \"အဲဒီနောက်မှာတော့…\". ENDING RULE (very important): NEVER end two segments in a row with the same ending, and never let the whole narration end in only \"လိုက်တယ်\", \"ပါတယ်\" and \"တော့တယ်\" — that sounds like reading sentences aloud. Rotate natural spoken endings and shapes: \"…လေ\", \"…ပေါ့\", \"…ရော\", \"…တော့\", \"…မှာပေါ့\", \"…ပြီလေ\", a short question (\"ဘာဖြစ်သွားမယ်ထင်လဲ?\"), an exclamation, or quoted speech (\"\u201cမလုပ်ပါနဲ့\u201d လို့ အော်တားနေတာပေါ့\"). Mix sentence lengths: a short punchy segment, then a longer flowing one. Before answering, read your segment endings in order; if any ending repeats back-to-back, rewrite that segment. Do not repeat the subject (\"သူက\", \"သူမက\") at the start of every segment; once a character is introduced, continue with the action, and vary how each segment begins. Add the emotion and small story details that the lines imply (surprise, gratitude, fear, joy) so it sounds like storytelling, not a summary list.\n" +
             "Good example style: \"တံငါသည်လေးက ရှင်းစမ်းမှာ ငါးတစ်ကောင် ဖမ်းမိလို့ ချက်စားဖို့ ပြင်လိုက်ပါတယ်\" and \"ငါးဖမ်းသမားလေးက နဂါးမင်းသားလေးကို လွှတ်ပေးလိုက်တဲ့အခါ မင်းသားလေးက ကျေးဇူးတင်လွန်းလို့ ဆုသုံးခု တောင်းခွင့်ပေးခဲ့တယ်\" and \"ဒါပေမဲ့ နောက်ဆုံးဆုကိုတော့ သူက ထူးထူးဆန်းဆန်း တောင်းလိုက်တော့တယ်\". Notice how each good segment is a LONG complete sentence with a cause, an action and a result, flowing into the next segment like a story being told.\n" +
             "Describe what is VISIBLE in the video: the actions, facial expressions, emotions, places and objects, not only the spoken words. When nobody speaks, narrate the visible action in detail instead of writing generic filler. NEVER write generic filler like \"ဇာတ်လမ်းက စတင်လိုက်တယ်\", \"နောက်ခံတေးဂီတသံနဲ့အတူ\", \"အခြေအနေတွေ ရှုပ်ထွေးလာတယ်\" or \"အားလုံး ဝိုင်းအုံနေတယ်\" without saying WHO does WHAT and WHY. Every segment must name the person or thing acting and the concrete action.\n" +
             "Write SPOKEN Burmese only, never bookish or translated-sounding text: တယ် not သည်, မယ် not မည်, ရဲ့ not ၏, မှာ not တွင်, နဲ့ not နှင့်, ဒါပေမဲ့ not သို့သော်, ပြီးတော့ not ထို့နောက်. Never use သူမ, ၎င်း, ကျွန်ုပ် or သင်; call people by name or a simple role word. Third person storyteller voice: never speak as a character and never translate dialogue line by line. No sound words or fillers (အား, အို, ဟာ, ဟင်, အင်း, Oh, Ah, 啊, 哎); when someone laughs, gasps or screams, say so in words. Never close with …တာ ဖြစ်ပါတယ် or …ကြောင့် ဖြစ်ပါတယ်; end on the verb. Write personal names by their sound in Myanmar letters, never translate a name's meaning; titles and meaningful names become natural Burmese a viewer understands. Myanmar letters only in the text, no Latin or Chinese characters. " +
@@ -1668,7 +1676,7 @@ Format:
         val lenRule = if (narr == 0) {
             "The narration plays at ${speedText}x speed, so write at most about " +
                 String.format(java.util.Locale.US, "%.0f", 10.0 / speed) +
-                " Burmese characters per second of segment time, including spaces. Use about 85 percent of that allowance so the narration flows without long silent gaps, but never exceed it. A long segment MUST have long text: never write a short generic sentence for a segment of 4 seconds or more; describe the visible action, emotion and reason in one long complete flowing sentence."
+                " Burmese characters per second of segment time, including spaces. This is a HARD cap: use about 65 to 80 percent of it and never exceed it. SHORTER IS FINE and the story may compress or skip minor beats — narration matching the picture matters more than covering every detail. Text that is too long makes the voice run into the next scene, which is the worst mistake. Still never write a short generic sentence for a segment of 4 seconds or more; describe the visible action, emotion and reason concretely within the cap."
         } else {
             "The narration plays at ${speedText}x speed, so the reading time of a segment is its length divided by $speedText. Write only enough $outLang text to be read naturally in that shorter time (" +
                 langRates[langIdx()] + " of actual speech). Shorter is better; a short pause is fine."
@@ -1687,7 +1695,7 @@ Format:
                 origLangLine + chunkNote +
                 "Write a $outLang recap narration for this whole part. $style" +
                 "Rules:\n" +
-                "- Cover the WHOLE part from 0.0 to $partDurText seconds with consecutive segments of about 5 to 8 seconds each, no gaps and no overlaps: each segment starts where the previous one ends.\n" +
+                "- ONE SEGMENT = ONE SCENE or visual beat: start a new segment every time the action, person, place or emotion on screen changes. Cover the WHOLE part from 0.0 to $partDurText seconds with segments of about 3 to 7 seconds, no overlaps and NO silent gap longer than 3 seconds anywhere — the viewer must never watch silent pictures. Narrate ONLY what is visible inside each segment; never describe the next scene before it appears.\n" +
                 "- Times are RELATIVE to the start of this part video (0.0 is its first frame). No segment may end after $partDurText seconds; the last segment must end at $partDurText.\n" +
                 "- Every segment must be a complete flowing clause naming WHO does WHAT and WHY, continuing the story from the previous part with consistent names. Never generic filler.\n" +
                 "- $lenRule\n" +
@@ -1695,17 +1703,29 @@ Format:
                 "- Output only a JSON array. No explanations, no markdown, no code fences.\n\n" +
                 "Format:\n[{\"start\": 0.0, \"end\": 6.0, \"text\": \"$sample\"}]"
         }
+        val coverFrom = when {
+            partMode -> 0.0
+            chunkFrom >= 0 && lineCount > 0 -> arr.getJSONObject(from).getDouble("start")
+            else -> 0.0
+        }
+        val coverTo = when {
+            partMode -> partDur
+            chunkFrom >= 0 -> lastEnd
+            durMs > 0 -> durMs / 1000.0
+            else -> lastEnd
+        }
+        val coverFromText = String.format(java.util.Locale.US, "%.1f", coverFrom)
+        val coverToText = String.format(java.util.Locale.US, "%.1f", coverTo)
         val prompt = intro + origLangLine + chunkNote +
             "Rewrite them as a $outLang recap narration. $style" +
             "Do not translate word for word; retell what is happening. Keep names of people and places consistent, and write personal names by their sound (transliteration), never translate the meaning of a name or title word by word (for example a name like 王妈 must stay a name, not become an aunt or a mother; titles such as 三太子 should become a natural Burmese form a listener understands, such as နဂါးမင်းသားလေး, not a hard transliteration). Translate food and object names correctly and naturally (for example 豆腐 is tofu). Some transcribed words may be wrong; use the story context to fix obvious errors, but do not invent events that are not in the lines.\n\n" +
             "Rules:\n" +
-            "- MOST IMPORTANT: keep the timing of every line EXACTLY as given. Never move narration earlier or later than its line, never merge lines, never change the order.\n" +
-            "- There are $lineCount speech lines and the last one ends at " +
+            "- MOST IMPORTANT, ABOVE EVERYTHING: the narration must MATCH THE PICTURE. One segment = one scene or visual beat. A segment's start is the moment that scene/action first becomes visible and its end is when that scene ends or the next begins. Narrate ONLY what is visible inside that segment; never mention an action, person, reaction or result before it appears on screen, and never keep describing a scene after it has left the screen. If a nicer sentence would run ahead of the picture, choose the accurate timing.\n" +
+            "- The speech lines are timing ANCHORS, not segment boundaries: dialogue content must be narrated at or after the time it is spoken, never before. You may merge nearby lines into one scene segment, split a long scene into consecutive segments, compress the story and skip minor dialogue beats — a shorter story that matches the picture is better than a complete story that drifts.\n" +
+            "- COVER THE WHOLE VIDEO from $coverFromText to $coverToText seconds with segments of about 3 to 7 seconds following the real scene changes (uneven lengths, never equal blocks). NO silent gap longer than 3 seconds anywhere: where nobody speaks, narrate the visible action, emotion and place in detail. The viewer must never watch minutes of silent pictures. There are $lineCount speech lines as anchors; the last ends at " +
             String.format(java.util.Locale.US, "%.1f", lastEnd) +
-            " seconds. You MUST output segments covering ALL of them, from the first line to the very last line. Never stop early, never summarise the rest away. Before answering, check your last segment end equals that final end time.\n" +
-            "- Output one segment per line with the same start and end. If a line is longer than about 8 seconds, you may split it into 2 or 3 consecutive segments inside that line's own time window only, dividing its text in order.\n" +
+            " seconds, but narration continues over the visuals after it until $coverToText. Never stop early. Before answering, check: first segment starts near $coverFromText, last segment ends near $coverToText, no gap over 3 seconds, no overlaps.\n" +
             "- Every segment must be a complete clause that makes sense on its own when read aloud. Never end a segment with a dangling connector such as \"…အခါ\", \"…ပေမဲ့\" or \"…မှာ\" waiting for the next segment to finish the sentence; put connectors inside the segment instead.\n" +
-            "- If there is a silent gap between lines, leave the gap empty; do not fill it with narration.\n" +
             "- $lenRule\n" +
             "- The text of every segment must be in $outLang only.\n" +
             "- Output only a JSON array. No explanations, no markdown, no code fences.\n\n" +
@@ -2935,8 +2955,12 @@ Format:
                     }
                     val pitch = basePitch * (1.0 + ((Math.abs(seg.speaker) % 3) - 1) * 0.02)
                     audio = pitchShift(audio, pitch)
-                    val begin = maxOf((seg.start * rate).toLong(), written)
-                    silence(begin - written)
+                    val limitSec = if (i + 1 < segs.size) segs[i + 1].start - seg.start
+                        else seg.end - seg.start
+                    audio = TimelineFit.fit(audio, (limitSec * rate).toInt(), rate)
+                    val begin = (seg.start * rate).toLong()
+                    f.seek(44 + written * 2)
+                    if (begin > written) silence(begin - written) else f.seek(44 + begin * 2)
                     written = begin
                     val buf = ByteBuffer.allocate(audio.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                     for (v in audio) buf.putShort((v.coerceIn(-1f, 1f) * 32767).toInt().toShort())
@@ -4621,9 +4645,31 @@ Format:
 
     // Normal-speed preview playback with sound, to check audio/video sync.
     // If narration (voice.wav) exists it plays instead of the original audio.
+    // Mirror/zoom/ratio for playback, matching SubPreview's drawing: the
+    // video sits in edit.rectFrac() of the preview box, zoomed about the
+    // centre with pan, and mirrored horizontally when edit.flip is on.
+    // Default TextureView content fills the whole view, so this affine
+    // matrix (view coordinates) maps it onto that rectangle; a negative
+    // x scale is the mirror. This is what VideoView could not do.
+    private fun applyPlayTransform(vw: Int, vh: Int) {
+        val tv = playTexture ?: return
+        if (vw <= 0 || vh <= 0) return
+        val srcAr = if (vidW > 0 && vidH > 0) vidW.toFloat() / vidH else 16f / 9f
+        val rf = edit.rectFrac(srcAr)
+        val rw = rf[0] * vw
+        val rh = rf[1] * vh
+        val a = edit.zoom * rf[0] * if (edit.flip) -1f else 1f
+        val b = edit.zoom * rf[1]
+        val tx = vw / 2f + edit.zoom * rw * ((if (edit.flip) 1f else 0f) - edit.panX)
+        val ty = vh / 2f - edit.zoom * edit.panY * rh
+        tv.setTransform(Matrix().apply {
+            setValues(floatArrayOf(a, 0f, tx, 0f, b, ty, 0f, 0f, 1f))
+        })
+    }
+
     private fun startPlay() {
         val uri = videoUri
-        val vv = videoView
+        val vv = playTexture
         if (uri == null || durMs <= 0 || vv == null) {
             status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
             return
@@ -4659,38 +4705,80 @@ Format:
                 preview.width, preview.height
             ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
-        vv.scaleX = if (edit.flip) -1f else 1f
+        // Mirror lives in the content transform, not the view transform,
+        // so reset the view scale to avoid any double flip.
+        vv.scaleX = 1f
         vv.scaleY = 1f
+        applyPlayTransform(
+            if (preview.width > 0) preview.width else vv.width,
+            if (preview.height > 0) preview.height else vv.height
+        )
         vv.visibility = View.VISIBLE
-        // Safe here: bringToFront only reorders within the preview FrameLayout,
-        // keeping the VideoView on top of the still preview at the same spot.
+        // Safe here: bringToFront only reorders within the preview
+        // FrameLayout, keeping playback on top of the still preview.
         vv.bringToFront()
         vv.requestLayout()
-        vv.requestFocus()
-        vv.setOnInfoListener { _, what, _ ->
+        // The surface may not exist yet (view was GONE): start the player
+        // when it arrives, or right away if it is already there.
+        vv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                applyPlayTransform(w, h)
+                beginPlay(gen, uri, startMs, st)
+            }
+
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                applyPlayTransform(w, h)
+            }
+
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                // finishPlay() hides the view, which destroys the surface;
+                // only treat it as an interruption if we still think we
+                // are playing this generation.
+                if (gen == playGen && playing) finishPlay(curMs)
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+        }
+        val st = vv.surfaceTexture
+        if (vv.isAvailable && st != null) beginPlay(gen, uri, startMs, st)
+    }
+
+    private fun beginPlay(gen: Int, uri: Uri, startMs: Long, st: SurfaceTexture) {
+        if (gen != playGen || !playing) return
+        // Drop any previous player/surface before binding the new one.
+        try { playPlayer?.release() } catch (e: Throwable) { }
+        playPlayer = null
+        try { playSurface?.release() } catch (e: Throwable) { }
+        playSurface = null
+        val mp = MediaPlayer()
+        playPlayer = mp
+        val surface = Surface(st)
+        playSurface = surface
+        mp.setOnInfoListener { _, what, _ ->
             if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START &&
                 gen == playGen && playing
             ) {
                 // First real frame is on screen: only now hide the still
                 // preview. INVISIBLE (not GONE) keeps the FrameLayout sized
-                // to the preview so the VideoView does not collapse/shift.
+                // to the preview so playback does not collapse/shift.
                 preview.visibility = View.INVISIBLE
             }
             false
         }
-        vv.setOnPreparedListener { mp ->
+        mp.setOnPreparedListener {
             if (gen != playGen || !playing) return@setOnPreparedListener
             // Keep the still preview visible until the first frame renders
             // (MEDIA_INFO_VIDEO_RENDERING_START); hiding it here left a
             // black box while the surface was still blank.
             if (narrationPlayer != null) mp.setVolume(0f, 0f) else mp.setVolume(1f, 1f)
-            vv.start()
-            if (startMs > 0) vv.seekTo(startMs.toInt())
+            try { mp.start() } catch (e: Throwable) { }
+            if (startMs > 0) try { mp.seekTo(startMs.toInt()) } catch (e: Throwable) { }
             try { narrationPlayer?.start() } catch (e: Throwable) { }
             val tick = object : Runnable {
                 override fun run() {
                     if (gen != playGen || !playing) return
-                    val pos = try { vv.currentPosition.toLong() } catch (e: Throwable) { curMs }
+                    val pos = try { mp.currentPosition.toLong() } catch (e: Throwable) { curMs }
                     curMs = pos
                     seekBar.progress = (pos / 100).toInt().coerceIn(0, seekBar.max)
                     timeText.text = fmtMs(pos) + "/" + fmtMs(durMs)
@@ -4709,10 +4797,10 @@ Format:
             }
             playHandler.post(tick)
         }
-        vv.setOnCompletionListener {
+        mp.setOnCompletionListener {
             if (gen == playGen && playing) finishPlay(durMs)
         }
-        vv.setOnErrorListener { _, _, _ ->
+        mp.setOnErrorListener { _, _, _ ->
             if (gen == playGen && playing) {
                 status.text = t("ဗီဒီယို ဖွင့်မရပါ ❌", "Can't play the video ❌")
                 finishPlay(curMs)
@@ -4720,7 +4808,9 @@ Format:
             true
         }
         try {
-            vv.setVideoURI(uri)
+            mp.setSurface(surface)
+            mp.setDataSource(this, uri)
+            mp.prepareAsync()
         } catch (e: Throwable) {
             status.text = t("ဗီဒီယို ဖွင့်မရပါ ❌ ${e.message}", "Can't play the video ❌ ${e.message}")
             finishPlay(startMs)
@@ -4734,9 +4824,15 @@ Format:
         try { narrationPlayer?.stop() } catch (e: Throwable) { }
         try { narrationPlayer?.release() } catch (e: Throwable) { }
         narrationPlayer = null
-        val vv = videoView
-        try { vv?.stopPlayback() } catch (e: Throwable) { }
-        vv?.visibility = View.GONE
+        try { playPlayer?.setSurface(null) } catch (e: Throwable) { }
+        try { playPlayer?.stop() } catch (e: Throwable) { }
+        try { playPlayer?.release() } catch (e: Throwable) { }
+        playPlayer = null
+        try { playSurface?.release() } catch (e: Throwable) { }
+        playSurface = null
+        // playing is already false and playGen already bumped above, so the
+        // surface-destroyed callback from hiding the view is a no-op.
+        playTexture?.visibility = View.GONE
         if (::preview.isInitialized) preview.visibility = View.VISIBLE
         if (::playBtn.isInitialized) playBtn.text = "▶"
         curMs = pos.coerceIn(0L, maxOf(0L, durMs))
@@ -4758,7 +4854,7 @@ Format:
     private fun stopPlay() {
         if (!playing) return
         val pos = try {
-            videoView?.currentPosition?.toLong() ?: curMs
+            playPlayer?.currentPosition?.toLong() ?: curMs
         } catch (e: Throwable) {
             curMs
         }
@@ -5928,6 +6024,54 @@ Format:
             }
             val over = jsonOverWarning()
             if (over.isNotEmpty()) sb.append(over).append("\n")
+            // Scene-sync validation: overlaps, long silent gaps, text too
+            // long for its slot (voice would run into the next scene).
+            try {
+                var overlaps = 0
+                var bigGaps = 0
+                var maxGap = 0.0
+                var tooLong = 0
+                var prevEnd = -1.0
+                val charCap = 11.0 / speed
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val st = o.optDouble("start", 0.0)
+                    val en = o.optDouble("end", 0.0)
+                    if (prevEnd >= 0) {
+                        if (st < prevEnd - 0.05) overlaps++
+                        val gap = st - prevEnd
+                        if (gap > 3.0) bigGaps++
+                        if (gap > maxGap) maxGap = gap
+                    }
+                    val dur = en - st
+                    if (narr == 0 && dur > 0.3 &&
+                        o.optString("text").length > dur * charCap) tooLong++
+                    if (en > prevEnd) prevEnd = en
+                }
+                val firstStart = if (arr.length() > 0) arr.getJSONObject(0).optDouble("start", 0.0) else 0.0
+                if (firstStart > 3.0) {
+                    sb.append(t(
+                        "⚠️ အစပိုင်း ${"%.0f".format(firstStart)} စက္ကန့် အသံမပါပါ\n",
+                        "⚠️ First ${"%.0f".format(firstStart)}s have no narration\n"
+                    ))
+                }
+                if (overlaps > 0) sb.append(t(
+                    "⚠️ အချိန်ထပ်နေတဲ့ အပိုင်း $overlaps ခု ရှိပါတယ် (ရုပ်နဲ့ အသံ လွဲနိုင်ပါတယ်)\n",
+                    "⚠️ $overlaps segments overlap in time (voice may drift from picture)\n"
+                ))
+                if (bigGaps > 0) sb.append(t(
+                    "⚠️ အသံမပါတဲ့ ကြားလပ် ၃ စက္ကန့်ကျော် $bigGaps နေရာ (အရှည်ဆုံး ${"%.0f".format(maxGap)} စက္ကန့်) — အရုပ်ချည်း ပြနေပါမယ်\n",
+                    "⚠️ $bigGaps silent gaps over 3s (longest ${"%.0f".format(maxGap)}s) - silent pictures there\n"
+                ))
+                if (tooLong > 0) sb.append(t(
+                    "⚠️ စာရှည်လွန်းတဲ့ အပိုင်း $tooLong ခု — အသံက နောက်မြင်ကွင်းထဲ ရောက်နိုင်ပါတယ်၊ JSON အသစ် တောင်းကြည့်ပါ\n",
+                    "⚠️ $tooLong segments have text too long for their time - voice may run into the next scene\n"
+                ))
+                if (overlaps == 0 && bigGaps == 0 && tooLong == 0 && firstStart <= 3.0) {
+                    sb.append(t("✅ အချိန်ကိုက်မှု ကောင်းပါတယ်\n", "✅ Timing looks good\n"))
+                }
+            } catch (e: Exception) {
+            }
             if (dubMode) {
                 try {
                     val asr = org.json.JSONArray(File(filesDir, "asr_lines.json").readText())
@@ -6162,7 +6306,10 @@ Format:
         playHandler.removeCallbacksAndMessages(null)
         try { narrationPlayer?.release() } catch (e: Throwable) { }
         narrationPlayer = null
-        try { videoView?.stopPlayback() } catch (e: Throwable) { }
+        try { playPlayer?.release() } catch (e: Throwable) { }
+        playPlayer = null
+        try { playSurface?.release() } catch (e: Throwable) { }
+        playSurface = null
         try { recorder?.stop() } catch (e: Throwable) { }
         recorder = null
         player?.release()
