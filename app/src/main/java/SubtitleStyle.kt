@@ -604,8 +604,21 @@ class SubPreview(ctx: Context, private val style: SubStyle, private val edit: Ed
         c.drawBitmap(f, null, RectF(0f, 0f, rw, rh), Paint(Paint.FILTER_BITMAP_FLAG))
         c.restore()
         base = b
-        val k = maxOf(2, (edit.blurRadius * width / 2).toInt())
-        val small = Bitmap.createScaledBitmap(b, maxOf(1, width / k), maxOf(1, height / k), true)
+        // Strong preview blur matching the export shader: shrink by a
+        // large factor in halving steps (one big jump aliases and leaves
+        // readable text ghosts), then scale back up.
+        val k = maxOf(3, (edit.blurRadius * width * 1.4f).toInt())
+        val tw = maxOf(1, width / k)
+        val th = maxOf(1, height / k)
+        var small = b
+        var sw = width
+        var sh = height
+        while (sw > tw * 2 && sh > th * 2) {
+            sw = maxOf(tw, sw / 2)
+            sh = maxOf(th, sh / 2)
+            small = Bitmap.createScaledBitmap(small, sw, sh, true)
+        }
+        if (sw != tw || sh != th) small = Bitmap.createScaledBitmap(small, tw, th, true)
         blurred = Bitmap.createScaledBitmap(small, width, height, true)
         dirty = false
     }

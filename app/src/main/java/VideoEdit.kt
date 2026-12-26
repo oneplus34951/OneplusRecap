@@ -26,7 +26,7 @@ class EditState {
     var blurW = 0.8f
     var blurH = 0.12f
     var blurAlpha = 1f
-    var blurRadius = 0.03f
+    var blurRadius = 0.055f
     var logo: Bitmap? = null
     var logoCx = 0.88f
     var logoCy = 0.1f
@@ -340,9 +340,12 @@ class EditShaderProgram(useHdr: Boolean, private val e: EditState) : BaseGlShade
             program.setFloatsUniform("uRect", floatArrayOf(x0, 1f - yBot, x1, 1f - yTop))
             program.setFloatUniform("uBlurOn", if (e.blurOn) 1f else 0f)
             program.setFloatUniform("uAlpha", e.blurAlpha)
+            // Strong blur: tap spacing radius/3.5 with a 9x9 gaussian
+            // (sigma ~0.6 * radius of frame width) so even large original
+            // subtitles are unreadable at high strength.
             program.setFloatsUniform(
                 "uStep",
-                floatArrayOf(e.blurRadius / 5f, e.blurRadius * w / (5f * h))
+                floatArrayOf(e.blurRadius / 3.5f, e.blurRadius * w / (3.5f * h))
             )
             program.setFloatsUniform("uZoom", floatArrayOf(e.zoom, e.panX, 1f - e.panY))
             program.setFloatUniform("uFlip", if (e.flip) 1f else 0f)
@@ -511,11 +514,11 @@ void main() {
   if (m > 0.0) {
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
-    for (int i = -5; i <= 5; i++) {
-      for (int j = -5; j <= 5; j++) {
+    for (int i = -4; i <= 4; i++) {
+      for (int j = -4; j <= 4; j++) {
         float fi = float(i);
         float fj = float(j);
-        float wt = exp(-(fi * fi + fj * fj) / 12.5);
+        float wt = exp(-(fi * fi + fj * fj) / 8.82);
         sum += wt * fetch(vTexCoord + vec2(fi, fj) * uStep);
         wsum += wt;
       }

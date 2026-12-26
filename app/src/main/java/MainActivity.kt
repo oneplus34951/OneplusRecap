@@ -70,6 +70,7 @@ import android.view.MotionEvent
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -906,7 +907,7 @@ Format:
         })
         layout.addView(Button(this).apply {
             text = t("Save (Fairuse ဗီဒီယို → Gallery)", "Save (Fairuse video → Gallery)")
-            setOnClickListener { saveVideoFile(File(filesDir, "fairuse.mp4"), "fairuse_") }
+            setOnClickListener { saveVideoFile(File(filesDir, "fairuse.mp4"), "fairuse_", stayOnPage = true) }
         })
         layout.addView(label(t("━━ Thumbnail ━━", "━━ Thumbnail ━━")))
         layout.addView(Button(this).apply {
@@ -2065,7 +2066,7 @@ Format:
         }
     }
 
-    private fun runJob(startText: String, job: () -> String) {
+    private fun runJob(startText: String, onDoneUi: ((String) -> Unit)? = null, job: () -> String) {
         if (busy) return
         busy = true
         status.text = startText
@@ -2078,7 +2079,9 @@ Format:
             runOnUiThread {
                 busy = false
                 status.text = result
-                when {
+                if (onDoneUi != null) {
+                    onDoneUi(result)
+                } else when {
                     result.contains("အသံစာသား ရပါပြီ") || result.contains("Speech lines ready") ->
                         guidePopup(if (splitBounds().isNotEmpty()) t(
                             "ဗီဒီယိုရှည်မို့ \"Video အပိုင်း 1/${splitBounds().size} Gemini ဆီ ပို့မယ်\" ခလုတ်ကို နှိပ်ပါ (အပိုင်းလိုက် ပို့ရပါမယ်)",
@@ -3201,7 +3204,15 @@ Format:
         edit.blurW = p.getFloat("e_bw", 0.8f)
         edit.blurH = p.getFloat("e_bh", 0.12f)
         edit.blurAlpha = p.getFloat("e_balpha", 1f)
-        edit.blurRadius = p.getFloat("e_brad", 0.03f)
+        edit.blurRadius = if (!p.contains("e_brad")) 0.055f else {
+            val saved = p.getFloat("e_brad", 0.03f)
+            if (p.getBoolean("e_brad_v2", false)) saved else {
+                // Blur strength range doubled: keep the same slider
+                // position so the blur is immediately stronger.
+                val pos = ((saved - 0.005f) / 0.0005f).coerceIn(0f, 100f)
+                0.005f + pos * 0.001f
+            }
+        }
         edit.logoCx = p.getFloat("e_lcx", 0.88f)
         edit.logoCy = p.getFloat("e_lcy", 0.1f)
         edit.logoSize = p.getFloat("e_lsize", 0.15f)
@@ -3274,6 +3285,7 @@ Format:
             .putFloat("e_bh", edit.blurH)
             .putFloat("e_balpha", edit.blurAlpha)
             .putFloat("e_brad", edit.blurRadius)
+            .putBoolean("e_brad_v2", true)
             .putFloat("e_lcx", edit.logoCx)
             .putFloat("e_lcy", edit.logoCy)
             .putFloat("e_lsize", edit.logoSize)
@@ -4020,8 +4032,8 @@ Format:
                 saveStyle()
             }
         })
-        addSeek(layout, t("Blur ပြင်းအား", "Blur strength"), 100, { ((edit.blurRadius - 0.005f) / 0.0005f).toInt() }, { "$it" }) {
-            edit.blurRadius = 0.005f + it * 0.0005f
+        addSeek(layout, t("Blur ပြင်းအား", "Blur strength"), 100, { ((edit.blurRadius - 0.005f) / 0.001f).toInt() }, { "$it" }) {
+            edit.blurRadius = 0.005f + it * 0.001f
         }
         addSeek(layout, "Blur Opacity", 100, { (edit.blurAlpha * 100).toInt() }, { "$it%" }) {
             edit.blurAlpha = it / 100f
@@ -5062,7 +5074,7 @@ Format:
 
     private var pendingSave: File? = null
 
-    private fun saveVideoFile(f: File, prefix: String) {
+    private fun saveVideoFile(f: File, prefix: String, stayOnPage: Boolean = false) {
         if (busy) {
             status.text = t("အလုပ်လုပ်နေတုန်းမို့ ခဏစောင့်ပါ", "Busy, please wait")
             return
@@ -5072,7 +5084,21 @@ Format:
             return
         }
         if (Build.VERSION.SDK_INT >= 29) {
-            runJob(t("Gallery ထဲ သိမ်းနေသည်...", "Saving to Gallery...")) {
+            runJob(t("Gallery ထဲ သိမ်းနေသည်...", "Saving to Gallery..."),
+                if (stayOnPage) ({ result: String ->
+                    // Stay on the current page (e.g. Fairuse) instead of
+                    // the guide popup that jumps back to the Main page.
+                    if (result.contains("Gallery ထဲ သိမ်းပြီးပါပြီ") || result.contains("Saved to Gallery")) {
+                        try {
+                            AlertDialog.Builder(this)
+                                .setTitle(t("သိမ်းပြီးပါပြီ ✅", "Saved"))
+                                .setMessage(result)
+                                .setPositiveButton(t("နားလည်ပါပြီ", "Got it"), null)
+                                .show()
+                        } catch (e: Throwable) {
+                        }
+                    }
+                }) else null) {
                 try {
                     saveToGallery(f, prefix)
                 } catch (e: Throwable) {
@@ -5576,17 +5602,101 @@ Format:
     private var fuSlowOn = true
     private var fuFlipUpright = true
 
+    // Fairuse export progress popup: shown over the Fairuse page for the
+    // whole export (the status line only exists on the Main page).
+    private var fuExporting = false
+    private var fuProgressDlg: AlertDialog? = null
+    private var fuProgressText: TextView? = null
+    private var fuProgressBar: ProgressBar? = null
+
+    private fun showFuProgress(stage: String, pct: Int?) {
+        runOnUiThread {
+            try {
+                if (fuProgressDlg == null) {
+                    val tv = TextView(this).apply { textSize = 16f }
+                    val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                        max = 100
+                    }
+                    val box = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(24), dp(16), dp(24), dp(8))
+                        addView(tv)
+                        addView(bar, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                    }
+                    fuProgressText = tv
+                    fuProgressBar = bar
+                    fuProgressDlg = AlertDialog.Builder(this)
+                        .setTitle(t("Fairuse နဲ့ ထုတ်နေသည်", "Exporting with Fairuse"))
+                        .setView(box)
+                        .setCancelable(false)
+                        .create()
+                    fuProgressDlg?.setCanceledOnTouchOutside(false)
+                }
+                fuProgressText?.text = if (pct != null) "$stage $pct%" else stage
+                fuProgressBar?.isIndeterminate = pct == null
+                if (pct != null) fuProgressBar?.progress = pct.coerceIn(0, 100)
+                if (fuProgressDlg?.isShowing != true) fuProgressDlg?.show()
+            } catch (e: Throwable) {
+            }
+        }
+    }
+
+    private fun hideFuProgress() {
+        runOnUiThread {
+            try { fuProgressDlg?.dismiss() } catch (e: Throwable) { }
+            fuProgressDlg = null
+            fuProgressText = null
+            fuProgressBar = null
+        }
+    }
+
+    // Message popup that stays on the current page (no jump to Main).
+    private fun fuAlert(title: String, message: String) {
+        runOnUiThread {
+            try {
+                AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setMessage(message)
+                    .setPositiveButton(t("နားလည်ပါပြီ", "Got it"), null)
+                    .show()
+            } catch (e: Throwable) {
+            }
+        }
+    }
+
+    private fun askSaveFairuse(out: File) {
+        hideFuProgress()
+        val mb = out.length() / 1024 / 1024
+        runOnUiThread {
+            try {
+                AlertDialog.Builder(this)
+                    .setTitle(t("Fairuse ဗီဒီယို ပြီးပါပြီ ✅", "Fairuse video is done"))
+                    .setMessage(t("ဗီဒီယိုသိမ်းမလား? ($mb MB)\nGallery (Movies/Recap) ထဲ သိမ်းပေးပါမယ်",
+                        "Save the video? ($mb MB)\nIt will be saved to the Gallery (Movies/Recap)"))
+                    .setPositiveButton(t("ဗီဒီယိုသိမ်းမယ်", "Save video")) { _, _ ->
+                        saveVideoFile(out, "fairuse_", stayOnPage = true)
+                    }
+                    .setNegativeButton(t("မသိမ်းသေးဘူး", "Not yet"), null)
+                    .show()
+            } catch (e: Throwable) {
+            }
+        }
+    }
+
     // Fairuse: Scene1 ရုပ်အရှင်→ပုံသေ zoom၊ Scene2 slow motion→ပုံသေ၊ Scene3 Flip ရုပ်အရှင်→ပုံသေ zoom (scene တိုင်း fade)
     // အဆင့် ၁: ပြကွက်တွေကို ဆက်ပေါင်း၊ အဆင့် ၂: logo/စာတန်း/fade ကို zoom မလိုက်အောင် နောက်မှ အပေါ်ကတင်
     private fun fairuseExport() {
         val uri = videoUri
         if (uri == null) {
             status.text = t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first")
+            fuAlert(t("Fairuse", "Fairuse"), t("ဗီဒီယို အရင်ရွေးပါ", "Choose a video first"))
             return
         }
         if (busy) return
         if (!audioFile().exists()) {
             status.text = t("ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ", "Generate the voice first")
+            fuAlert(t("Fairuse", "Fairuse"), t("ကိုယ့်အသံနဲ့ ဖတ်တာ အရင်လုပ်ပါ", "Generate the voice first"))
             return
         }
         var outSpans = loadOutSpans()
@@ -5600,6 +5710,7 @@ Format:
         }
         if (vidW <= 0 || vidH <= 0 || durMs <= 0) {
             status.text = t("ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ပြန်နှိပ်ပါ", "Video info isn't loaded yet. Wait a moment and tap again")
+            fuAlert(t("Fairuse", "Fairuse"), t("ဗီဒီယိုအချက်အလက် မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ပြန်နှိပ်ပါ", "Video info isn't loaded yet. Wait a moment and tap again"))
             return
         }
         stopPlayer()
@@ -5614,8 +5725,11 @@ Format:
         File(filesDir, "fairuse.mp4").delete()
         val fade = fuFadeOn
         busy = true
+        fuExporting = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         status.text = t("Fairuse ပြကွက်တွေ ပြင်ဆင်နေသည်...", "Preparing Fairuse scenes...")
+        showFuProgress(t("Fairuse ပြကွက်တွေ ပြင်ဆင်နေသည်...\n(ဖုန်း screen ကို ဖွင့်ထားပါ)",
+            "Preparing Fairuse scenes...\n(Keep the phone screen on)"), null)
         worker.execute {
             val frames = HashMap<Int, File>()
             try {
@@ -5650,10 +5764,15 @@ Format:
                 val r = MediaMetadataRetriever()
                 r.setDataSource(this, uri)
                 try {
+                    val stillTotal = pieces.count { it.kind == 1 }
+                    var stillDone = 0
                     for (p in pieces) {
                         if (p.kind != 1) continue
                         val key = fuKey(p)
                         if (frames.containsKey(key)) continue
+                        stillDone++
+                        showFuProgress(t("ပုံသေ frame ယူနေသည် ($stillDone/$stillTotal)...",
+                            "Grabbing still frames ($stillDone/$stillTotal)..."), null)
                         val bmp = r.getFrameAtTime(Math.round(p.frameAt * 1000) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
                             ?: throw IllegalStateException(t("ပုံသေ frame မယူနိုင်ပါ", "Couldn't grab a still frame"))
                         val f = File(cacheDir, "fu_$key.jpg")
@@ -5682,7 +5801,11 @@ Format:
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         transformer = null
         busy = false
+        fuExporting = false
+        hideFuProgress()
         status.text = t("မအောင်မြင်ပါ ❌\n${e.javaClass.simpleName}: ${e.message}", "Failed ❌\n${e.javaClass.simpleName}: ${e.message}")
+        fuAlert(t("မအောင်မြင်ပါ ❌", "Failed"),
+            "${e.javaClass.simpleName}: ${e.message}")
     }
 
     // Transformer တစ်ခါ run ပြီး ပြီးရင် onDone ကို ခေါ်၊ progress ကို label နဲ့ပြ
@@ -5690,6 +5813,7 @@ Format:
         label: String,
         startIt: (Transformer) -> Unit,
         encoderFactory: Codec.EncoderFactory? = null,
+        onProgress: ((Int) -> Unit)? = null,
         onDone: () -> Unit
     ) {
         val builder = Transformer.Builder(this)
@@ -5715,6 +5839,12 @@ Format:
                     transformer = null
                     busy = false
                     status.text = t("မအောင်မြင်ပါ ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}", "Failed ❌\n${exportException.message}\n${exportException.cause?.message ?: ""}")
+                    if (fuExporting) {
+                        fuExporting = false
+                        hideFuProgress()
+                        fuAlert(t("မအောင်မြင်ပါ ❌", "Failed"),
+                            "${exportException.message}\n${exportException.cause?.message ?: ""}")
+                    }
                 }
             })
             .build()
@@ -5727,6 +5857,7 @@ Format:
                 if (transformer !== tf) return
                 if (tf.getProgress(holder) != Transformer.PROGRESS_STATE_NOT_STARTED) {
                     status.text = label + " ${holder.progress}%\n" + t("(ဖုန်း screen ကို ဖွင့်ထားပါ)", "(Keep the phone screen on)")
+                    onProgress?.invoke(holder.progress)
                 }
                 handler.postDelayed(this, 500)
             }
@@ -5767,10 +5898,17 @@ Format:
             val raw = File(cacheDir, "fu_slow_raw.mp4")
             raw.delete()
             val comp = Composition.Builder(listOf(EditedMediaItemSequence(items))).build()
+            showFuProgress(t("Slow motion ပြင်ဆင်နေသည် (${idx.size} ပြကွက်)...",
+                "Preparing slow motion (${idx.size} scenes)..."), 5)
             runTransformer(
                 t("Slow motion ပြင်ဆင်နေသည် (${idx.size} ပြကွက်)...", "Preparing slow motion (${idx.size} scenes)..."),
-                { it.start(comp, raw.absolutePath) }
+                { it.start(comp, raw.absolutePath) },
+                onProgress = { pct ->
+                    showFuProgress(t("Slow motion ပြင်ဆင်နေသည် (${idx.size} ပြကွက်)...",
+                        "Preparing slow motion (${idx.size} scenes)..."), 5 + pct * 20 / 100)
+                }
             ) {
+                showFuProgress(t("Slow motion ဆန့်နေသည်...", "Stretching slow motion..."), 25)
                 worker.execute {
                     try {
                         val slow = File(cacheDir, "fu_slow_all.mp4")
@@ -5911,9 +6049,14 @@ Format:
                     )
                 )
                 .build()
+            showFuProgress(t("Fairuse ပြကွက် ပေါင်းနေသည် (၁/၂)...", "Fairuse scenes (1/2)..."), 25)
             runTransformer(
                 t("Fairuse ပြကွက် ပေါင်းနေသည် (၁/၂)...", "Fairuse scenes (1/2)..."),
-                { it.start(comp, tmp1.absolutePath) }
+                { it.start(comp, tmp1.absolutePath) },
+                onProgress = { pct ->
+                    showFuProgress(t("Fairuse ပြကွက် ပေါင်းနေသည် (၁/၂)...",
+                        "Fairuse scenes (1/2)..."), 25 + pct * 35 / 100)
+                }
             ) {
                 frames.values.forEach { it.delete() }
                 slowFile?.delete()
@@ -5948,19 +6091,42 @@ Format:
                     )
                 )
                 .build()
+            showFuProgress(t("Logo၊ စာတန်း ထည့်နေသည် (၂/၂)...", "Adding logo and subtitles (2/2)..."), 60)
             runTransformer(
                 t("Logo၊ စာတန်း ထည့်နေသည် (၂/၂)...", "Adding logo and subtitles (2/2)..."),
-                { it.start(item, tmp2.absolutePath) }
+                { it.start(item, tmp2.absolutePath) },
+                onProgress = { pct ->
+                    showFuProgress(t("Logo၊ စာတန်း ထည့်နေသည် (၂/၂)...",
+                        "Adding logo and subtitles (2/2)..."), 60 + pct * 25 / 100)
+                }
             ) {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 busy = false
-                runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio...")) {
+                showFuProgress(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio..."), 85)
+                runJob(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio..."),
+                    { result: String ->
+                        fuExporting = false
+                        val out = File(filesDir, "fairuse.mp4")
+                        if (out.exists() && out.length() > 0 &&
+                            !result.contains("မအောင်မြင်ပါ") && !result.contains("Failed")) {
+                            askSaveFairuse(out)
+                        } else {
+                            hideFuProgress()
+                            fuAlert(t("မအောင်မြင်ပါ ❌", "Failed"), result)
+                        }
+                    }) {
                     val out = File(filesDir, "fairuse.mp4")
                     out.delete()
-                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), audioFile(), out, 1.0, orientation = 0) { pct -> runOnUiThread { status.text = t("အသံနှင့် ဗီဒီယို ပေါင်းနေသည်... $pct%", "Merging audio and video... $pct%") } }
+                    VideoMerger.merge(this@MainActivity, Uri.fromFile(tmp2), audioFile(), out, 1.0, orientation = 0) { pct ->
+                        runOnUiThread { status.text = t("အသံနှင့် ဗီဒီယို ပေါင်းနေသည်... $pct%", "Merging audio and video... $pct%") }
+                        showFuProgress(t("ဗီဒီယိုနဲ့ အသံ ပေါင်းနေသည်...", "Merging video and audio..."),
+                            85 + pct * 15 / 100)
+                    }
                     tmp1.delete()
                     tmp2.delete()
-                    finishExport(out, t("Fairuse ဗီဒီယို ပြီးပါပြီ ✅", "Fairuse video is done ✅"))
+                    val mb = out.length() / 1024 / 1024
+                    t("Fairuse ဗီဒီယို ပြီးပါပြီ ✅ $mb MB\nApp ထဲမှာ သိမ်းထားပါတယ်။ Gallery ထဲ ထည့်ချင်ရင် Save ခလုတ်ကို နှိပ်ပါ",
+                        "Fairuse video is done $mb MB\nKept inside the app. Tap Save to put it in the Gallery")
                 }
             }
         } catch (e: Throwable) {
@@ -6302,6 +6468,8 @@ Format:
     }
 
     override fun onDestroy() {
+        try { fuProgressDlg?.dismiss() } catch (e: Throwable) { }
+        fuProgressDlg = null
         playGen++
         playHandler.removeCallbacksAndMessages(null)
         try { narrationPlayer?.release() } catch (e: Throwable) { }
